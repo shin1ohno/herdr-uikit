@@ -2,7 +2,8 @@
 //! The frames are the ones the iPadOS 27.2 Simulator's keyboard frame
 //! notification reported on an iPad mini (A20 Pro) in portrait, 756 x 1158
 //! points with a 20 pt bottom safe area (yebisu#277 runs 1 and 2: split with
-//! `setSplit:YES animated:YES`, unsplit, moved up, floating).
+//! `setSplit:YES animated:YES`, unsplit, moved up, floating), and in
+//! landscape (yebisu#276, `LANDSCAPE_*`).
 #[allow(dead_code)]
 #[path = "../src/window/keyboard_placement.rs"]
 mod keyboard_placement;
@@ -43,6 +44,41 @@ fn a_keyboard_moved_up_keeps_the_window_as_it_is() {
     assert!(!near_bottom(SCREEN, MOVED_UP));
 }
 
+/// The iPad mini (A20 Pro) Simulator in landscape, 1158 x 756 points
+/// (yebisu#276): a split keyboard, and one just unsplit, ends 89 pt above the
+/// screen's bottom edge, both without an accessory row (run r26) and under
+/// yebisu's row, which its frame then leaves out (runs r28 and r29).
+const LANDSCAPE: (f64, f64, f64, f64) = (0.0, 0.0, 1158.0, 756.0);
+const LANDSCAPE_SPLIT: (f64, f64, f64, f64) = (0.0, 328.0, 1158.0, 339.0);
+const LANDSCAPE_SPLIT_UNDER_ROW: (f64, f64, f64, f64) = (0.0, 383.0, 1158.0, 284.0);
+const LANDSCAPE_UNSPLIT_UNDER_ROW: (f64, f64, f64, f64) = (0.0, 280.0, 1158.0, 387.0);
+const LANDSCAPE_ROW_ON_SPLIT: (f64, f64, f64, f64) = (0.0, 335.0, 1158.0, 48.0);
+
+#[test]
+fn a_split_or_just_unsplit_keyboard_in_landscape_covers_the_last_lines() {
+    for keyboard in [
+        LANDSCAPE_SPLIT,
+        LANDSCAPE_SPLIT_UNDER_ROW,
+        LANDSCAPE_UNSPLIT_UNDER_ROW,
+    ] {
+        assert_eq!(placement(LANDSCAPE, keyboard), KeyboardPlacement::Undocked);
+        assert!(near_bottom(LANDSCAPE, keyboard), "{keyboard:?}");
+    }
+    // The window ends above the keyboard, the 89 pt gap under it included.
+    assert_eq!(near_bottom_inset(LANDSCAPE, LANDSCAPE_SPLIT), 428.0);
+    assert_eq!(
+        near_bottom_inset(LANDSCAPE, LANDSCAPE_UNSPLIT_UNDER_ROW),
+        476.0
+    );
+    let split = near_bottom_inset(LANDSCAPE, LANDSCAPE_SPLIT_UNDER_ROW);
+    assert_eq!(split, 373.0);
+    // And above the row on it (run r29: inset 421, the terminal 253 pt).
+    assert_eq!(
+        accessory_inset(LANDSCAPE, LANDSCAPE, LANDSCAPE_ROW_ON_SPLIT, split),
+        421.0
+    );
+}
+
 #[test]
 fn docked_and_floating_keyboards_are_not_near_bottom_undocked() {
     // A docked keyboard keeps its own inset (its overlap, 340 pt;
@@ -70,8 +106,9 @@ fn the_gap_threshold_is_inclusive() {
     let ending_at = |gap: f64| (0.0, 1158.0 - gap - 336.0, 756.0, 336.0);
     assert!(near_bottom(SCREEN, ending_at(NEAR_BOTTOM_GAP)));
     assert!(!near_bottom(SCREEN, ending_at(NEAR_BOTTOM_GAP + 0.5)));
-    // Between the measured 11 pt and the moved-up 260 pt.
-    const { assert!(NEAR_BOTTOM_GAP > 11.0 && NEAR_BOTTOM_GAP < 260.0) };
+    // Between the landscape split's 89 pt (the larger measured gap; portrait
+    // splits leave 11 pt) and the 260 pt of one moved up in portrait.
+    const { assert!(NEAR_BOTTOM_GAP > 89.0 && NEAR_BOTTOM_GAP < 260.0) };
 }
 
 #[test]
