@@ -109,18 +109,32 @@ run r05).
   inset beyond the bottom safe area, as the guide gave before it followed
   undocked keyboards, with one exception below.
 - A full-width `Undocked` keyboard whose bottom edge is at most
-  `NEAR_BOTTOM_GAP` = 32 pt above the screen's (`window/keyboard_inset.rs`
+  `NEAR_BOTTOM_GAP` = 120 pt above the screen's (`window/keyboard_inset.rs`
   `near_bottom`) takes a bottom inset from its top edge to the view's bottom
   edge, from both the notification and the guide; its placement stays
-  `Undocked`. On the iPad mini (A20 Pro) Simulator, iPadOS 27.2, 756 x 1158
-  pt (yebisu#277), a split keyboard ends at (0, 811, 756, 336) and one just
-  unsplit at (0, 807, 756, 340): 11 pt above the bottom edge, so they take
-  347 and 351 pt, and the window's last lines and prompt stay above them.
-  One moved up ends 260 pt above it at (0, 558, 756, 340) and takes none,
-  as before, so dragging an undocked keyboard does not resize the window.
-  32 pt is about three times the measured gap, for a device whose gap is a
-  little larger; such a keyboard leaves at most 32 pt unused below it.
-  Docked (0, 818, 756, 340: 340 pt) and floating keyboards are unchanged.
+  `Undocked`. The frames, all from the iPad mini (A20 Pro) Simulator,
+  iPadOS 27.2:
+
+  | Keyboard | Frame | Above the bottom edge | Inset |
+  |---|---|---|---|
+  | Split, portrait 756 x 1158 (yebisu#277) | (0, 811, 756, 336) | 11 pt | 347 pt |
+  | Just unsplit, portrait (yebisu#277) | (0, 807, 756, 340) | 11 pt | 351 pt |
+  | Split, landscape 1158 x 756 (yebisu#276 run r26) | (0, 328, 1158, 339) | 89 pt | 428 pt |
+  | Split under yebisu's row, landscape (runs r28, r29) | (0, 383, 1158, 284) | 89 pt | 373 pt, 421 pt with the row |
+  | Just unsplit under the row, landscape (run r29) | (0, 280, 1158, 387) | 89 pt | 476 pt |
+  | Moved up, portrait (yebisu#277) | (0, 558, 756, 340) | 260 pt | none |
+
+  The split and just-unsplit keyboards take an inset, so the window's last
+  lines and prompt stay above them. The one moved up takes none, as before,
+  so dragging an undocked keyboard well up does not resize the window.
+  120 pt is the landscape gap, 89 pt, with about the same margin as before
+  (32 pt over the portrait 11 pt), for a device whose gap is a little
+  larger, and under half the 260 pt of the one moved up. Such a keyboard
+  leaves at most 120 pt unused below it, and a keyboard moved up by less
+  than that (none was measured) takes the inset as well. Before yebisu#276
+  the threshold was 32 pt: the landscape split took no inset, and the
+  window's last lines ran under it. Docked (0, 818, 756, 340: 340 pt) and
+  floating keyboards are unchanged.
 - While split, the Simulator's notification moved the keyboard below the
   screen ((0, 1158, 756, 336)) about once a second, and the keyboard's own
   frame came back 0.25-0.27 s later. After a near-bottom keyboard, such a
@@ -135,10 +149,11 @@ run r05).
 - The accessory row takes a bottom inset of its own where it is the window's
   last thing on the screen (`keyboard_inset::accessory_inset`, from the row's
   frame at each layout pass): full width on the screen's bottom edge (below a
-  floating keyboard, where UIKit puts it), or on top of a keyboard that takes
-  an inset. The inset runs from the row's top edge, so the window's last lines
-  and status bar end above the row. A row above a keyboard moved up takes
-  none, as that keyboard does.
+  floating keyboard, where UIKit puts it; within `ROW_AT_BOTTOM_GAP` = 32 pt,
+  kept apart from `NEAR_BOTTOM_GAP`), or on top of a keyboard that takes an
+  inset, such as the landscape split above. The inset runs from the row's
+  top edge, so the window's last lines and status bar end above the row. A
+  row above a keyboard moved up takes none, as that keyboard does.
 - A row alone on the screen's bottom edge also says the keyboard floats
   (`keyboard_inset::row_alone_at_bottom`): the placement is then not
   `Docked`, whatever the last notification said. On the iPad Pro 13-inch
@@ -155,7 +170,7 @@ run r05).
   repeating and the faster repeats farther out.
 - `tests/keyboard_inset.rs`: host tests of `near_bottom`,
   `near_bottom_inset`, `holds_inset` and `accessory_inset` with the iPad mini
-  frames above;
+  frames above, portrait and landscape;
   `layout/keyboard_geometry/tests.rs` checks the notification's inset for
   the same frames in the Simulator test run.
 

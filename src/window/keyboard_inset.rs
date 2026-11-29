@@ -2,9 +2,9 @@
 //! bottom inset. A docked keyboard covers the window's bottom, so the window
 //! ends above it. An undocked one usually leaves it alone: the user moved it
 //! up, and the lines under it stay visible (`layout/keyboard_geometry.rs`). A
-//! split keyboard, and one just unsplit, is undocked too but still sits at
-//! the screen's bottom edge, so it hides the window's last lines unless it
-//! takes an inset (yebisu#277). The consumer's accessory row
+//! split keyboard, and one just unsplit, is undocked too but still sits at or
+//! near the screen's bottom edge, so it hides the window's last lines unless
+//! it takes an inset (yebisu#277, yebisu#276). The consumer's accessory row
 //! (`keyboard_accessory`) covers the window's bottom below a floating
 //! keyboard, and the lines above a keyboard that takes an inset
 //! (`accessory_inset`).
@@ -17,11 +17,18 @@ use super::keyboard_placement::{KeyboardPlacement, TOLERANCE, placement};
 /// How far, in points, a full-width undocked keyboard's bottom edge may sit
 /// above the screen's and still take a bottom inset (`near_bottom`). On the
 /// iPad mini (A20 Pro) Simulator, iPadOS 27.2, a split keyboard and one just
-/// unsplit end 11 pt above the screen's bottom edge, while one moved up ends
-/// hundreds of points above it (260 pt in the run; yebisu#277). The margin
-/// allows for a device whose gap is a little larger; such a keyboard leaves
-/// at most this much of the window unused below it.
-pub const NEAR_BOTTOM_GAP: f64 = 32.0;
+/// unsplit end 11 pt above the screen's bottom edge in portrait, a split one
+/// 89 pt above it in landscape (yebisu#276), while one moved up in portrait
+/// ends 260 pt above it (yebisu#277). The margin over 89 pt allows for a
+/// device whose gap is a little larger; such a keyboard leaves at most this
+/// much of the window unused below it. A keyboard moved up less than this
+/// takes the inset as well.
+pub const NEAR_BOTTOM_GAP: f64 = 120.0;
+
+/// How far, in points, the accessory row's bottom edge may sit above the
+/// screen's and still be on it (`accessory_inset`). UIKit puts the row there,
+/// on the edge itself, only below a floating keyboard.
+pub const ROW_AT_BOTTOM_GAP: f64 = 32.0;
 
 /// How long, in seconds, a near-bottom undocked keyboard's inset waits
 /// before it follows a frame notification that moves the keyboard below the
@@ -107,7 +114,7 @@ pub fn accessory_inset(
     }
     let spans = rx <= sx + TOLERANCE && rx + rw >= sx + sw - TOLERANCE;
     let row_bottom = ry + rh;
-    let at_bottom = (sy + sh - row_bottom).abs() <= NEAR_BOTTOM_GAP;
+    let at_bottom = (sy + sh - row_bottom).abs() <= ROW_AT_BOTTOM_GAP;
     let on_keyboard = keyboard_inset > 0.0
         && (row_bottom - (vy + vh - keyboard_inset)).abs() <= ROW_ON_KEYBOARD_GAP;
     if !spans || !(at_bottom || on_keyboard) {
