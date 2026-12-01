@@ -18,13 +18,15 @@ use block2::RcBlock;
 use dispatch2::{DispatchQueue, MainThreadBound};
 use gpui::{AnyWindowHandle, Edges, Pixels};
 use objc2::{MainThreadMarker, Message, rc::Retained};
-use objc2_core_foundation::{CGPoint, CGRect, CGSize};
+use objc2_core_foundation::{CGAffineTransform, CGPoint, CGRect, CGSize};
 use objc2_foundation::NSError;
 use objc2_ui_kit::{
-    UIApplication, UICoordinateSpace, UISceneSessionActivationRequest, UIWindowScene,
+    UIApplication, UICoordinateSpace, UISceneSessionActivationRequest, UIView, UIWindowScene,
 };
 
 use super::{
+    input_diagnostics,
+    lifecycle::diagnose,
     requests::{Answer, RequestId, Requests},
     scene_fit,
     state::Window,
@@ -162,33 +164,114 @@ pub(crate) fn scene_geometry_changed(scene: &UIWindowScene, mtm: MainThreadMarke
 }
 
 /// Puts the window and its drawing view back over the whole scene when a
-/// geometry change left either at its old frame (`scene_fit`). Until then,
-/// the view's size does not change, so it is never laid out at the scene's
-/// new size and GPUI keeps drawing the old one.
+/// geometry change left either at its old frame, or filling the scene only
+/// through a transform over its old bounds (`scene_fit`). Until then, the
+/// view's bounds do not change, so it is never laid out at the scene's new
+/// size and GPUI keeps drawing the old one, which UIKit then shows stretched
+/// or cut off. Records which of these it found as static codes, once per
+/// geometry change.
 fn fit_to_scene(window: &Window, scene: &UIWindowScene, mtm: MainThreadMarker) {
     let Some(ui_window) = window.state.borrow().ui_window.clone() else {
         return;
     };
     // The geometry UIKit just reported, the one this callback announces.
-    let scene_bounds = scene.effectiveGeometry().coordinateSpace(mtm).bounds();
-    let window_frame = ui_window.frame();
-    let view_frame = window.view.frame();
-    let fit = scene_fit::fit(frame(scene_bounds), frame(window_frame), frame(view_frame));
+    let geometry = scene.effectiveGeometry();
+    let scene_bounds = geometry.coordinateSpace(mtm).bounds();
+    let interactive = geometry.isInteractivelyResizing();
+    let window_placement = placement(&ui_window);
+    let view_placement = placement(&window.view);
+    let fit = scene_fit::fit(frame(scene_bounds), window_placement, view_placement);
+    if frame(scene_bounds).drawable() {
+        for code in scene_fit::codes(fit, interactive) {
+            diagnose(code);
+        }
+    }
     if fit.is_empty() {
         return;
     }
     tracing::warn!(
         ?scene_bounds,
-        ?window_frame,
-        ?view_frame,
-        "the window kept its frame through a scene geometry change; fitting it to the scene"
+        ?window_placement,
+        ?view_placement,
+        interactive,
+        "the window kept its bounds through a scene geometry change; fitting it to the scene"
     );
+    // A frame set through a non-identity transform is undefined, so the
+    // transform goes back to identity first.
+    if fit.reset_window_transform {
+        ui_window.setTransform(IDENTITY);
+    }
     if let Some(target) = fit.window {
         ui_window.setFrame(cg_rect(target));
+    }
+    if fit.reset_view_transform {
+        window.view.setTransform(IDENTITY);
     }
     if let Some(target) = fit.view {
         window.view.setFrame(cg_rect(target));
     }
+}
+
+const IDENTITY: CGAffineTransform = CGAffineTransform {
+    a: 1.0,
+    b: 0.0,
+    c: 0.0,
+    d: 1.0,
+    tx: 0.0,
+    ty: 0.0,
+};
+
+fn placement(view: &UIView) -> scene_fit::Placement {
+    let transform = view.transform();
+    scene_fit::Placement {
+        frame: frame(view.frame()),
+        bounds: frame(view.bounds()),
+        transform: scene_fit::Affine {
+            a: transform.a,
+            b: transform.b,
+            c: transform.c,
+            d: transform.d,
+            tx: transform.tx,
+            ty: transform.ty,
+        },
+    }
+}
+
+/// Every scene fit code is one a consumer is told to allow.
+const _: () = {
+    let mut index = 0;
+    while index < scene_fit::CODES.len() {
+        assert!(
+            is_diagnostic_code(scene_fit::CODES[index]),
+            "a scene_fit code is missing from input_diagnostics::CODES"
+        );
+        index += 1;
+    }
+};
+
+const fn is_diagnostic_code(code: &str) -> bool {
+    let mut index = 0;
+    while index < input_diagnostics::CODES.len() {
+        if same(input_diagnostics::CODES[index].as_bytes(), code.as_bytes()) {
+            return true;
+        }
+        index += 1;
+    }
+    false
+}
+
+const fn same(a: &[u8], b: &[u8]) -> bool {
+    if a.len() != b.len() {
+        return false;
+    }
+    let mut index = 0;
+    while index < a.len() {
+        if a[index] != b[index] {
+            return false;
+        }
+        index += 1;
+    }
+    true
 }
 
 fn frame(rect: CGRect) -> scene_fit::Frame {
@@ -599,7 +682,7 @@ pub(crate) fn invoke_observation_selector(
         };
     }
     let window = observation_window(handle)?;
-    let view: Retained<objc2_ui_kit::UIView> = match responder {
+    let view: Retained<UIView> = match responder {
         ResponderOrigin::Text => window.text_input.view(),
         ResponderOrigin::Drawing => Retained::into_super(window.view.clone()),
     };
@@ -612,7 +695,7 @@ pub(crate) fn invoke_observation_selector(
     reason = "fixed UIKit selectors take a nullable object sender and return void"
 )]
 fn send_edit_selector(
-    view: &objc2_ui_kit::UIView,
+    view: &UIView,
     action: crate::native_edit_observer::Action,
 ) -> Result<(), crate::native_edit_observer::ObserverError> {
     use crate::native_edit_observer::{Action, ObserverError};

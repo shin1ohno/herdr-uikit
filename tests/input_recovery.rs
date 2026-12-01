@@ -2,7 +2,8 @@
 //! keyboard hide on a Mac must not hold the drawing view as first responder
 //! (fix 1), a printable press from the drawing view takes the text input view
 //! back only while GPUI takes text (fix 2), and the diagnostic codes are a
-//! closed set of static names. Both modules are std only.
+//! closed set of static names: exactly the input decisions' codes and the
+//! window's scene fit codes. The modules are std only.
 // The window uses parts of these modules this test does not.
 #[allow(dead_code)]
 #[path = "../src/window/input_diagnostics.rs"]
@@ -10,6 +11,9 @@ mod input_diagnostics;
 #[allow(dead_code)]
 #[path = "../src/window/keyboard.rs"]
 mod keyboard;
+#[allow(dead_code)]
+#[path = "../src/window/scene_fit.rs"]
+mod scene_fit;
 
 use input_diagnostics::{
     CODES, Dedup, DismissalCause, DrawingCause, Press, Recovery, Responder, dismissal_code,
@@ -247,14 +251,50 @@ fn produced() -> Vec<&'static str> {
             }
         }
     }
+    // The scene fit's codes, from every combination of its findings.
+    for refit_window in [false, true] {
+        for refit_view in [false, true] {
+            for reset_window_transform in [false, true] {
+                for reset_view_transform in [false, true] {
+                    for interactive in [false, true] {
+                        let target = scene_fit::Frame::new(0.0, 0.0, 1.0, 1.0);
+                        let fit = scene_fit::Fit {
+                            window: refit_window.then_some(target),
+                            view: refit_view.then_some(target),
+                            reset_window_transform,
+                            reset_view_transform,
+                        };
+                        codes.extend(scene_fit::codes(fit, interactive));
+                    }
+                }
+            }
+        }
+    }
     codes.sort_unstable();
     codes.dedup();
     codes
 }
 
+/// Whether `listed` is exactly the produced codes: none missing, none extra.
+fn lists_exactly_the_produced_codes(listed: &[&str]) -> bool {
+    let mut listed = listed.to_vec();
+    listed.sort_unstable();
+    listed == produced()
+}
+
 #[test]
 fn the_code_list_is_exactly_what_the_decisions_produce() {
     assert_eq!(produced(), CODES.to_vec());
+    assert!(lists_exactly_the_produced_codes(CODES));
+}
+
+#[test]
+fn a_listed_code_that_nothing_produces_fails_the_check() {
+    let mut extra = CODES.to_vec();
+    extra.push("scene_fit_unproduced");
+    assert!(!lists_exactly_the_produced_codes(&extra));
+    let missing = &CODES[1..];
+    assert!(!lists_exactly_the_produced_codes(missing));
 }
 
 #[test]
