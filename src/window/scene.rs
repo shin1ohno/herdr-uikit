@@ -682,7 +682,7 @@ pub(crate) fn invoke_observation_selector(
         };
     }
     let window = observation_window(handle)?;
-    let view: Retained<objc2_ui_kit::UIView> = match responder {
+    let view: Retained<UIView> = match responder {
         ResponderOrigin::Text => window.text_input.view(),
         ResponderOrigin::Drawing => Retained::into_super(window.view.clone()),
     };
@@ -695,7 +695,7 @@ pub(crate) fn invoke_observation_selector(
     reason = "fixed UIKit selectors take a nullable object sender and return void"
 )]
 fn send_edit_selector(
-    view: &objc2_ui_kit::UIView,
+    view: &UIView,
     action: crate::native_edit_observer::Action,
 ) -> Result<(), crate::native_edit_observer::ObserverError> {
     use crate::native_edit_observer::{Action, ObserverError};
