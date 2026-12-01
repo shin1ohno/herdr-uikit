@@ -12,7 +12,8 @@ use super::keyboard::Dismissal;
 /// The tracing target the codes are emitted on.
 pub const TARGET: &str = "herdr_uikit::diagnostics";
 
-/// Every code this crate emits on [`TARGET`]. A consumer's allowlist must
+/// Every code this crate emits on [`TARGET`]: the input codes here and the
+/// window's scene fit codes (`scene_fit::CODES`). A consumer's allowlist must
 /// contain each of these to record them.
 pub const CODES: &[&str] = &[
     // keep-sorted start
@@ -31,6 +32,12 @@ pub const CODES: &[&str] = &[
     "responder_drawing_unfocused",
     "responder_drawing_user_dismissed",
     "responder_text",
+    "scene_fit_in_place",
+    "scene_fit_interactive",
+    "scene_fit_view_refit",
+    "scene_fit_view_transformed",
+    "scene_fit_window_refit",
+    "scene_fit_window_transformed",
     "text_focus_gained",
     "text_focus_lost",
     // keep-sorted end
