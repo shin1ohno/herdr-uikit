@@ -10,7 +10,11 @@
     reason = "defines UIKit subclasses and delegates with objc2's define_class!"
 )]
 
-use std::{cell::RefCell, ptr::NonNull, rc::Weak};
+use std::{
+    cell::{OnceCell, RefCell},
+    ptr::NonNull,
+    rc::Weak,
+};
 
 use block2::RcBlock;
 
@@ -24,13 +28,14 @@ use objc2_core_foundation::{CGPoint, CGRect, CGSize};
 use objc2_foundation::{NSArray, NSIndexPath, NSInteger, NSObjectProtocol, NSSet, NSString};
 use objc2_ui_kit::{
     NSIndexPathUIKitAdditions, UIAdaptivePresentationControllerDelegate, UIButton, UIButtonType,
-    UIColor, UIControl, UIControlEvents, UIControlState, UIFont, UIKeyboardHIDUsage, UILabel,
-    UIModalPresentationStyle, UIPopoverArrowDirection, UIPopoverPresentationControllerDelegate,
-    UIPresentationController, UIPress, UIPressesEvent, UIResponder, UIReturnKeyType,
-    UIScrollViewDelegate, UISearchTextField, UISheetPresentationControllerDetent, UITableView,
-    UITableViewCell, UITableViewCellStyle, UITableViewDataSource, UITableViewDelegate,
-    UITableViewStyle, UITextField, UITextFieldDelegate, UITraitCollection, UIView,
-    UIViewAutoresizing, UIViewController, UIViewControllerTransitionCoordinator,
+    UIColor, UIControl, UIControlEvents, UIControlState, UIEdgeInsets, UIFont, UIKeyboardHIDUsage,
+    UILabel, UIModalPresentationStyle, UIPopoverArrowDirection,
+    UIPopoverPresentationControllerDelegate, UIPresentationController, UIPress, UIPressesEvent,
+    UIResponder, UIReturnKeyType, UIScrollViewDelegate, UISearchTextField,
+    UISheetPresentationControllerDetent, UITableView, UITableViewCell, UITableViewCellStyle,
+    UITableViewDataSource, UITableViewDelegate, UITableViewHeaderFooterView, UITableViewStyle,
+    UITextField, UITextFieldDelegate, UITraitCollection, UIView, UIViewAutoresizing,
+    UIViewController, UIViewControllerTransitionCoordinator,
     UIViewControllerTransitionCoordinatorContext,
 };
 
@@ -38,7 +43,7 @@ use super::{DismissReason, SessionId};
 use crate::native_search::{
     NativeSearchPresentation, NativeSearchRequest, NativeSearchResults, NativeSearchStyle,
 };
-use crate::window::state::Window;
+use crate::window::{content_scale::ContentScale, convert, state::Window};
 
 /// The accessibility identifiers Simulator QA presses by.
 pub(crate) const FIELD_ID: &str = "native-search-field";
@@ -199,6 +204,11 @@ define_class!(
                 });
             }
         }
+
+        #[unsafe(method(tableView:willDisplayHeaderView:forSection:))]
+        fn will_display_header(&self, _table: &UITableView, header: &UIView, _section: NSInteger) {
+            self.scale_header(header);
+        }
     }
 
     unsafe impl UIScrollViewDelegate for Target {}
@@ -265,6 +275,10 @@ pub(super) struct TargetState {
     binding: Binding,
     presentation: NativeSearchPresentation,
     style: NativeSearchStyle,
+    /// The window's content scale when the panel was presented.
+    scale: ContentScale,
+    /// The font of a scaled panel's section headers (`scale_header`).
+    header_font: OnceCell<Retained<UIFont>>,
     pub(super) results: RefCell<NativeSearchResults>,
     pub(super) revision: std::cell::Cell<u64>,
     /// User dismissals UIKit began (finished or abandoned), for QA.
@@ -277,6 +291,30 @@ impl Target {
         if let Some(window) = binding.live() {
             f(&window, binding.session);
         }
+    }
+
+    /// Scales a section header's title, whose font is UIKit's own. The table
+    /// reuses header views, so the font comes from the first one only.
+    fn scale_header(&self, header: &UIView) {
+        let state = self.ivars();
+        if state.scale == ContentScale::ONE {
+            return;
+        }
+        let Some(header) = header.downcast_ref::<UITableViewHeaderFooterView>() else {
+            return;
+        };
+        #[allow(deprecated, reason = "the plain header's label suffices here")]
+        let Some(label) = header.textLabel() else {
+            return;
+        };
+        let Some(own) = label.font() else {
+            return;
+        };
+        let font = state
+            .header_font
+            .get_or_init(|| enlarged(&own, state.scale));
+        // SAFETY: a UIFont for the label.
+        unsafe { label.setFont(Some(font)) };
     }
 
     fn item_id(&self, path: &NSIndexPath) -> Option<u64> {
@@ -300,6 +338,7 @@ impl Target {
                 )
             });
         let style = self.ivars().style;
+        let scale = self.ivars().scale;
         let results = self.ivars().results.borrow();
         let item = usize::try_from(path.section())
             .ok()
@@ -317,7 +356,7 @@ impl Target {
                 // SAFETY: a UIColor and a UIFont for the label.
                 unsafe {
                     label.setTextColor(Some(&color(style.text)));
-                    label.setFont(Some(&UIFont::systemFontOfSize(f64::from(style.body_size))));
+                    label.setFont(Some(&font(style.body_size, scale)));
                 }
             }
             if let Some(label) = cell.detailTextLabel() {
@@ -325,22 +364,18 @@ impl Target {
                 // SAFETY: as above.
                 unsafe {
                     label.setTextColor(Some(&color(style.secondary_text)));
-                    label.setFont(Some(&UIFont::systemFontOfSize(f64::from(
-                        style.caption_size,
-                    ))));
+                    label.setFont(Some(&font(style.caption_size, scale)));
                 }
             }
         }
         cell.setIndentationLevel(1);
-        cell.setIndentationWidth(18.0);
+        cell.setIndentationWidth(scale.to_points(18.0));
         let content = cell.contentView();
         let dot = content.viewWithTag(DOT_TAG).unwrap_or_else(|| {
-            let dot = UIView::initWithFrame(
-                UIView::alloc(mtm),
-                CGRect::new(CGPoint::new(12.0, 17.0), CGSize::new(10.0, 10.0)),
-            );
+            let dot =
+                UIView::initWithFrame(UIView::alloc(mtm), rect(scale, 12.0, 17.0, 10.0, 10.0));
             dot.setTag(DOT_TAG);
-            dot.layer().setCornerRadius(5.0);
+            dot.layer().setCornerRadius(scale.to_points(5.0));
             content.addSubview(&dot);
             dot
         });
@@ -413,9 +448,29 @@ pub(crate) fn set_accessibility_label(view: &UIView, text: &str) {
     let () = unsafe { msg_send![view, setAccessibilityLabel: &*text] };
 }
 
+/// The system font at `size` GPUI pixels.
+fn font(size: f32, scale: ContentScale) -> Retained<UIFont> {
+    UIFont::systemFontOfSize(scale.to_points(size))
+}
+
+/// A font UIKit chose, `scale` times as large.
+fn enlarged(font: &UIFont, scale: ContentScale) -> Retained<UIFont> {
+    // SAFETY: UIFont's getter, on the main thread as everything here.
+    let size = unsafe { font.pointSize() };
+    font.fontWithSize(size * f64::from(scale.get()))
+}
+
+/// A frame the panel lays out in GPUI pixels, in points.
+fn rect(scale: ContentScale, x: f32, y: f32, width: f32, height: f32) -> CGRect {
+    CGRect::new(
+        CGPoint::new(scale.to_points(x), scale.to_points(y)),
+        CGSize::new(scale.to_points(width), scale.to_points(height)),
+    )
+}
+
 fn label(
     text: &str,
-    size: f32,
+    font: &UIFont,
     rgba: gpui::Rgba,
     frame: CGRect,
     mtm: MainThreadMarker,
@@ -425,7 +480,7 @@ fn label(
     // SAFETY: a UIColor and a UIFont for the label.
     unsafe {
         label.setTextColor(Some(&color(rgba)));
-        label.setFont(Some(&UIFont::systemFontOfSize(f64::from(size))));
+        label.setFont(Some(font));
     }
     label.setAutoresizingMask(UIViewAutoresizing::FlexibleWidth);
     label
@@ -437,11 +492,20 @@ fn button(
     target: &Target,
     action: Sel,
     frame: CGRect,
+    scale: ContentScale,
     mtm: MainThreadMarker,
 ) -> Retained<UIButton> {
     let button = UIButton::buttonWithType(UIButtonType::System, mtm);
     button.setFrame(frame);
     button.setTitle_forState(Some(&NSString::from_str(title)), UIControlState::Normal);
+    // The title keeps UIKit's own font, scaled like the panel.
+    if scale != ContentScale::ONE
+        && let Some(label) = button.titleLabel()
+        && let Some(font) = label.font()
+    {
+        // SAFETY: a UIFont for the label.
+        unsafe { label.setFont(Some(&enlarged(&font, scale))) };
+    }
     set_identifier(&button, id);
     // SAFETY: `target` implements `action`, taking the sender; UIKit keeps
     // a weak reference and the panel keeps the target alive.
@@ -479,15 +543,21 @@ impl Panel {
     pub(super) fn new(
         binding: impl Fn() -> Binding,
         request: &NativeSearchRequest,
+        scale: ContentScale,
         mtm: MainThreadMarker,
     ) -> Self {
         let style = request.style;
-        let width = f64::from(request.width.max(240.0));
-        let height = f64::from(request.height.max(200.0));
+        // The panel is laid out in GPUI pixels, as its size and fonts are
+        // given; `rect` and `font` convert.
+        let width = request.width.max(240.0);
+        let height = request.height.max(200.0);
+        let rect = |x, y, width, height| rect(scale, x, y, width, height);
         let target = Target::alloc(mtm).set_ivars(TargetState {
             binding: binding(),
             presentation: request.presentation,
             style,
+            scale,
+            header_font: OnceCell::new(),
             results: RefCell::new(request.results.clone()),
             revision: std::cell::Cell::new(0),
             dismissals_begun: std::cell::Cell::new(0),
@@ -496,19 +566,17 @@ impl Panel {
         let target: Retained<Target> = unsafe { msg_send![super(target), init] };
 
         let controller = UIViewController::new(mtm);
-        let content = UIView::initWithFrame(
-            UIView::alloc(mtm),
-            CGRect::new(CGPoint::new(0.0, 0.0), CGSize::new(width, height)),
-        );
+        let bounds = rect(0.0, 0.0, width, height);
+        let content = UIView::initWithFrame(UIView::alloc(mtm), bounds);
         content.setBackgroundColor(Some(&color(style.background)));
         controller.setView(Some(&content));
-        controller.setPreferredContentSize(CGSize::new(width, height));
+        controller.setPreferredContentSize(bounds.size);
 
         let title = label(
             &request.title,
-            style.title_size,
+            &font(style.title_size, scale),
             style.text,
-            CGRect::new(CGPoint::new(16.0, 12.0), CGSize::new(width - 120.0, 24.0)),
+            rect(16.0, 12.0, width - 120.0, 24.0),
             mtm,
         );
         content.addSubview(&title);
@@ -517,7 +585,8 @@ impl Panel {
             CANCEL_ID,
             &target,
             sel!(herdrSearchCancel:),
-            CGRect::new(CGPoint::new(width - 96.0, 8.0), CGSize::new(80.0, 32.0)),
+            rect(width - 96.0, 8.0, 80.0, 32.0),
+            scale,
             mtm,
         );
         set_accessibility_label(&cancel, &request.cancel_accessibility_label);
@@ -525,7 +594,7 @@ impl Panel {
         content.addSubview(&cancel);
 
         let field = SearchField::alloc(mtm).set_ivars(binding());
-        let frame = CGRect::new(CGPoint::new(16.0, 48.0), CGSize::new(width - 32.0, 36.0));
+        let frame = rect(16.0, 48.0, width - 32.0, 36.0);
         // SAFETY: UITextField's designated initializer after the ivars.
         let field: Retained<SearchField> = unsafe { msg_send![super(field), initWithFrame: frame] };
         set_identifier(&field, FIELD_ID);
@@ -534,6 +603,12 @@ impl Panel {
         field.setPlaceholder(Some(&NSString::from_str(&request.placeholder)));
         field.setBackgroundColor(Some(&color(style.field_background)));
         field.setTextColor(Some(&color(style.text)));
+        // The field keeps UIKit's own font, scaled like the panel.
+        if scale != ContentScale::ONE
+            && let Some(font) = field.font()
+        {
+            field.setFont(Some(&enlarged(&font, scale)));
+        }
         // SAFETY: a UIColor for the caret.
         unsafe { field.setTintColor(Some(&color(style.accent))) };
         set_return_key_type(&field, UIReturnKeyType::Search);
@@ -550,22 +625,22 @@ impl Panel {
 
         let status = label(
             "",
-            style.caption_size,
+            &font(style.caption_size, scale),
             style.secondary_text,
-            CGRect::new(CGPoint::new(16.0, 92.0), CGSize::new(width - 32.0, 18.0)),
+            rect(16.0, 92.0, width - 32.0, 18.0),
             mtm,
         );
         content.addSubview(&status);
         let message = label(
             "",
-            style.caption_size,
+            &font(style.caption_size, scale),
             style.error,
-            CGRect::new(CGPoint::new(16.0, 112.0), CGSize::new(width - 32.0, 18.0)),
+            rect(16.0, 112.0, width - 32.0, 18.0),
             mtm,
         );
         content.addSubview(&message);
 
-        let list = CGRect::new(CGPoint::new(0.0, 134.0), CGSize::new(width, height - 134.0));
+        let list = rect(0.0, 134.0, width, height - 134.0);
         let table = UITableView::initWithFrame_style(
             UITableView::alloc(mtm),
             list,
@@ -576,7 +651,17 @@ impl Panel {
             UIViewAutoresizing::FlexibleWidth | UIViewAutoresizing::FlexibleHeight,
         );
         table.setBackgroundColor(Some(&color(style.background)));
-        table.setRowHeight(44.0);
+        table.setRowHeight(scale.to_points(44.0));
+        if scale != ContentScale::ONE {
+            // What UIKit's plain table uses of its own at 1.0: the margin of
+            // titles and separators, and a header's height and the space above.
+            table.setSeparatorInset(UIEdgeInsets {
+                left: scale.to_points(16.0),
+                ..table.separatorInset()
+            });
+            table.setSectionHeaderTopPadding(scale.to_points(22.0));
+            table.setSectionHeaderHeight(scale.to_points(28.0));
+        }
         // SAFETY: the target outlives the table (the panel holds both).
         unsafe {
             table.setDataSource(Some(ProtocolObject::from_ref(&*target)));
@@ -590,9 +675,9 @@ impl Panel {
         );
         let empty_label = label(
             "",
-            style.body_size,
+            &font(style.body_size, scale),
             style.secondary_text,
-            CGRect::new(CGPoint::new(16.0, 16.0), CGSize::new(width - 32.0, 20.0)),
+            rect(16.0, 16.0, width - 32.0, 20.0),
             mtm,
         );
         empty.addSubview(&empty_label);
@@ -601,7 +686,8 @@ impl Panel {
             CLEAR_ID,
             &target,
             sel!(herdrSearchClear:),
-            CGRect::new(CGPoint::new(16.0, 44.0), CGSize::new(160.0, 32.0)),
+            rect(16.0, 44.0, 160.0, 32.0),
+            scale,
             mtm,
         );
         empty.addSubview(&clear);
@@ -630,11 +716,8 @@ impl Panel {
                     .setModalPresentationStyle(UIModalPresentationStyle::Popover);
                 if let Some(popover) = self.controller.popoverPresentationController() {
                     popover.setSourceView(Some(source));
-                    let anchor = request.anchor;
-                    popover.setSourceRect(CGRect::new(
-                        CGPoint::new(f64::from(anchor.origin.x), f64::from(anchor.origin.y)),
-                        CGSize::new(f64::from(anchor.size.width), f64::from(anchor.size.height)),
-                    ));
+                    let scale = self.target.ivars().scale;
+                    popover.setSourceRect(convert::cg_rect(request.anchor, scale));
                     popover.setPermittedArrowDirections(UIPopoverArrowDirection(0));
                     popover.setBackgroundColor(Some(&color(request.style.background)));
                     // SAFETY: the target outlives the presentation.

@@ -37,8 +37,10 @@ use crate::window::native_inline_field::{self as inline, Bounded};
 pub use crate::window::native_inline_field::{NativeInlineDismissReason, NativeInlineFieldEvent};
 use crate::window::native_modal::SessionId;
 
-/// The field's look. Sizes are points; `font_weight` is UIKit's
-/// `UIFontWeight` (0 regular, 0.3 semibold, 0.4 bold).
+/// The field's look. Sizes are GPUI pixels, as a GPUI label's are: the field
+/// multiplies them by the window's content scale (`set_window_content_scale`)
+/// and follows its changes. `font_weight` is UIKit's `UIFontWeight` (0
+/// regular, 0.3 semibold, 0.4 bold).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct NativeInlineFieldStyle {
     pub font_size: f32,
@@ -115,7 +117,7 @@ impl Default for NativeInlineFieldIdentifiers {
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct NativeInlineFieldRequest {
-    /// The label the field covers, in the drawing view's points.
+    /// The label the field covers, in GPUI pixels.
     pub frame: Bounds<Pixels>,
     /// The visible part of the label's scroll area; outside it the field
     /// hides (and keeps editing).

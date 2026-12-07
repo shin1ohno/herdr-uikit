@@ -27,6 +27,7 @@
 
 mod application;
 mod background_task;
+mod content_scale;
 mod dispatcher;
 mod display;
 mod display_link;
@@ -55,6 +56,7 @@ mod window;
 mod window_controls;
 
 pub use background_task::BackgroundTask;
+pub use content_scale::{set_window_content_scale, window_content_scale};
 pub use error::{Error, Result};
 pub use keyboard_bar::{
     KeyboardAccessory, KeyboardArrows, KeyboardBar, KeyboardBarItem, KeyboardBarMenuEntry,

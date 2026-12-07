@@ -394,6 +394,14 @@ impl TextInputView {
         self.current().set_caret(bounds);
     }
 
+    /// The content scale changed and GPUI drew with it: the caret is
+    /// elsewhere in points, though it may not have moved in GPUI's pixels.
+    /// The text did not change, so the input delegate is told nothing and a
+    /// composition goes on.
+    pub(crate) fn content_scale_changed(&self) {
+        self.current().reread_caret();
+    }
+
     /// The focused element's text assistance: autocorrection, capitalization,
     /// suggestions, and the return key's label. Smart punctuation stays off.
     /// The window forwards `PlatformWindow::set_text_input_configuration`.

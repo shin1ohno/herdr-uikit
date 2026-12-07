@@ -1,8 +1,8 @@
 //! A minimal GPUI app on herdr-uikit: one window with a solid background, a
-//! line of text, and a counter that a tap or click increments. It exercises the
-//! whole platform (scenes, Metal, Core Text, touch) in the iPad simulator,
-//! from an app bundle that herdr-gpui's tooling builds; from a herdr-gpui
-//! checkout:
+//! line of text, a counter that a tap or click increments, and a button that
+//! steps through content scales. It exercises the whole platform (scenes,
+//! Metal, Core Text, touch) in the iPad simulator, from an app bundle that
+//! herdr-gpui's tooling builds; from a herdr-gpui checkout:
 //!
 //! ```sh
 //! just ios-sim hello
@@ -14,6 +14,8 @@
 mod hello {
     use gpui::{App, ClickEvent, Context, Window, WindowOptions, div, prelude::*, rgb};
 
+    const SCALES: [f32; 4] = [1.0, 1.25, 1.5, 2.0];
+
     struct Hello {
         taps: u32,
     }
@@ -23,10 +25,20 @@ mod hello {
             self.taps = self.taps.saturating_add(1);
             cx.notify();
         }
+
+        /// Takes the next larger scale, or the first after the last. The
+        /// window renders again once the new scale is in force.
+        fn zoomed(&mut self, _: &ClickEvent, window: &mut Window, _: &mut Context<Self>) {
+            let handle = window.window_handle();
+            let scale = herdr_uikit::window_content_scale(handle);
+            let next = SCALES.into_iter().find(|next| *next > scale);
+            herdr_uikit::set_window_content_scale(handle, next.unwrap_or(1.0));
+        }
     }
 
     impl Render for Hello {
-        fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            let scale = herdr_uikit::window_content_scale(window.window_handle());
             div()
                 .size_full()
                 .flex()
@@ -48,6 +60,17 @@ mod hello {
                         .cursor_pointer()
                         .on_click(cx.listener(Self::tapped))
                         .child(format!("Taps: {}", self.taps)),
+                )
+                .child(
+                    div()
+                        .id("scale")
+                        .px_8()
+                        .py_4()
+                        .rounded_lg()
+                        .bg(rgb(0x36688a))
+                        .cursor_pointer()
+                        .on_click(cx.listener(Self::zoomed))
+                        .child(format!("Scale: {}%", scale * 100.0)),
                 )
         }
     }

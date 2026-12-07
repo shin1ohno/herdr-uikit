@@ -19,6 +19,7 @@ use objc2_ui_kit::{UIAccessibilityLayoutChangedNotification, UIAccessibilityPost
 use super::geometry;
 use super::state::Mode;
 use super::view_class::GPUITextInputView;
+use crate::window::content_scale::ContentScale;
 
 impl GPUITextInputView {
     pub(super) fn accessibility_text_entry(&self) -> bool {
@@ -55,7 +56,8 @@ impl GPUITextInputView {
             })
             .flatten()
             .or(self.ivars().caret.get());
-        let rect = caret_frame(bounds, self.ivars().target.scale_factor());
+        let (scale_factor, content) = self.ivars().target.scales();
+        let rect = caret_frame(bounds, scale_factor, content);
         let Some(window) = self.window() else {
             return rect;
         };
@@ -73,7 +75,7 @@ fn selection_caret(selection: UTF16Selection) -> Range<usize> {
     offset..offset
 }
 
-fn caret_frame(bounds: Option<Bounds<Pixels>>, scale_factor: f32) -> CGRect {
+fn caret_frame(bounds: Option<Bounds<Pixels>>, scale_factor: f32, content: ContentScale) -> CGRect {
     let mut bounds =
         bounds.unwrap_or_else(|| Bounds::new(point(px(0.0), px(0.0)), size(px(2.0), px(1.0))));
     if !bounds.origin.x.as_f32().is_finite() {
@@ -85,7 +87,7 @@ fn caret_frame(bounds: Option<Bounds<Pixels>>, scale_factor: f32) -> CGRect {
     if !bounds.size.height.as_f32().is_finite() || bounds.size.height < px(1.0) {
         bounds.size.height = px(1.0);
     }
-    geometry::caret(bounds, scale_factor)
+    geometry::caret(bounds, scale_factor, content)
 }
 
 #[cfg(test)]

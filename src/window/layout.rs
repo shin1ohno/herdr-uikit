@@ -38,9 +38,25 @@ mod corner_region;
 mod keyboard_geometry;
 
 impl Window {
+    /// Puts the content scale the app last asked for in force and has one
+    /// layout pass report everything it changes. Runs on a main-queue turn of
+    /// its own (`scene::set_window_content_scale`).
+    pub(super) fn apply_content_scale(&self) {
+        {
+            let mut state = self.state.borrow_mut();
+            if state.closed || state.content_scale == state.requested_content_scale {
+                return;
+            }
+            state.content_scale = state.requested_content_scale;
+            state.content_rescaled = true;
+        }
+        self.view.setNeedsLayout();
+        self.view.layoutIfNeeded();
+    }
+
     /// The view was laid out: its size, the window's position in the scene,
-    /// or the screen scale may have changed. Keeps the Metal layer and its
-    /// drawable matching the view, then tells GPUI.
+    /// or the screen or content scale may have changed. Keeps the Metal layer
+    /// and its drawable matching the view, then tells GPUI.
     pub(super) fn layout(&self) {
         let ui_window = {
             let state = self.state.borrow();
@@ -85,32 +101,51 @@ impl Window {
                 .update_drawable_size(content_size.to_device_pixels(scale_factor));
         }
 
-        let (resized, rescaled, moved) = {
+        let (resized, rescaled, content_rescaled, moved) = {
             let mut state = self.state.borrow_mut();
+            let content_rescaled = std::mem::take(&mut state.content_rescaled);
             let resized = state.bounds.size != content_size;
-            let rescaled = state.scale_factor != scale_factor;
+            let rescaled = state.scale_factor != scale_factor || content_rescaled;
             let moved = state.bounds.origin != origin;
             state.bounds = Bounds {
                 origin,
                 size: content_size,
             };
             state.scale_factor = scale_factor;
-            (resized, rescaled, moved)
+            (resized, rescaled, content_rescaled, moved)
         };
         // The synchronous resize frame must see this layout's safe area and
         // window controls, even when only the controls changed.
         self.safe_area_changed();
         if resized || rescaled {
+            let (logical_size, gpui_scale_factor) = {
+                let state = self.state.borrow();
+                (state.logical_bounds().size, state.gpui_scale_factor())
+            };
             call(&self.callbacks.resize, |callback| {
-                callback(content_size, scale_factor)
+                callback(logical_size, gpui_scale_factor)
             });
+            if content_rescaled {
+                // The insets kept their points, so `safe_area_changed` above
+                // and the keyboard's samples see nothing new in them.
+                let insets = self.state.borrow().logical_insets();
+                call(&self.callbacks.insets_changed, |callback| callback(insets));
+            }
             if rescaled {
                 // Glyphs and images in the atlas were rasterized for the old
                 // scale, so every view must paint again.
                 self.force_frame();
             }
-            if resized {
+            if resized || content_rescaled {
                 self.draw_in_layout_transaction();
+            }
+            if content_rescaled {
+                // The native views placed over GPUI's elements follow. GPUI
+                // may put the frame above off (it throttles inactive windows);
+                // the caret read here is then the old layout's until the app
+                // reports it again.
+                self.text_input.content_scale_changed();
+                self.content_scale_changed_inline();
             }
         }
         if moved {
@@ -177,7 +212,7 @@ impl Window {
             let controls_changed = state.window_controls != controls;
             state.insets.safe_area = safe_area;
             state.window_controls = controls;
-            (state.insets.clone(), controls_changed)
+            (state.logical_insets(), controls_changed)
         };
         if controls_changed {
             tracing::debug!(?controls, "window controls inset changed");
@@ -255,7 +290,7 @@ impl Window {
                 return;
             }
             state.insets.ime.bottom = px(target);
-            state.insets.clone()
+            state.logical_insets()
         };
         tracing::debug!(
             ?keyboard,
@@ -524,7 +559,7 @@ impl Window {
                     let bottom = px(target);
                     (state.insets.ime.bottom != bottom).then(|| {
                         state.insets.ime.bottom = bottom;
-                        state.insets.clone()
+                        state.logical_insets()
                     })
                 }
             }

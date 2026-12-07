@@ -26,6 +26,8 @@ use objc2_quartz_core::CALayer;
 use objc2_ui_kit::{UIPress, UIWindow, UIWindowScene};
 
 use super::{
+    content_scale::ContentScale,
+    convert,
     frame::InsetAnimation,
     keyboard::Keyboard,
     pointer::Pointer,
@@ -60,6 +62,9 @@ pub(crate) struct Window {
     pub(super) native_search: RefCell<Option<super::native_modal::Session>>,
 }
 
+/// Geometry is in UIKit points, also where a field has GPUI's `Pixels` type.
+/// GPUI and the app read it through the `logical_*` methods and
+/// `gpui_scale_factor`, which apply `content_scale`.
 pub(super) struct State {
     pub(super) native_request_serial: u64,
     pub(super) native_request_pending: Option<u64>,
@@ -83,6 +88,13 @@ pub(super) struct State {
     pub(super) capslock: Capslock,
     /// GPUI dropped the window; nothing may draw or dispatch any more.
     pub(super) closed: bool,
+    /// The points in one GPUI pixel, in force (`Window::apply_content_scale`).
+    pub(super) content_scale: ContentScale,
+    /// `content_scale` changed and GPUI has not been told; the next layout
+    /// reports it.
+    pub(super) content_rescaled: bool,
+    /// What the app last asked `content_scale` to be.
+    pub(super) requested_content_scale: ContentScale,
     pub(super) cursor_style: CursorStyle,
     /// The next frame must bypass GPUI's view cache: the drawable was
     /// resized, rescaled, or may have been discarded in the background.
@@ -124,6 +136,8 @@ pub(super) struct State {
     pub(super) placed: bool,
     /// The indirect pointer button held down, if any.
     pub(super) pressed_button: Option<MouseButton>,
+    /// The display's device pixels per point; GPUI's scale factor is
+    /// `gpui_scale_factor`.
     pub(super) scale_factor: f32,
     pub(super) scene: Option<Retained<UIWindowScene>>,
     /// The trackpad gesture and its coast after the fingers lift (`pointer`).
@@ -166,6 +180,9 @@ impl State {
             bounds,
             capslock: Capslock::default(),
             closed: false,
+            content_scale: ContentScale::ONE,
+            content_rescaled: false,
+            requested_content_scale: ContentScale::ONE,
             cursor_style: CursorStyle::default(),
             force_render: true,
             frame_requested: false,
@@ -204,6 +221,27 @@ impl State {
     /// the scene is in the background is refused, so drawing stops there.
     pub(super) fn can_draw(&self) -> bool {
         !self.closed && self.ui_window.is_some() && self.visibility.is_visible()
+    }
+
+    pub(super) fn logical_bounds(&self) -> Bounds<Pixels> {
+        convert::logical_bounds(self.bounds, self.content_scale)
+    }
+
+    pub(super) fn logical_insets(&self) -> WindowInsets {
+        convert::logical_insets(&self.insets, self.content_scale)
+    }
+
+    pub(super) fn logical_mouse_position(&self) -> Point<Pixels> {
+        convert::logical_point(self.mouse_position, self.content_scale)
+    }
+
+    pub(super) fn logical_window_controls(&self) -> Edges<Pixels> {
+        convert::logical_edges(&self.window_controls, self.content_scale)
+    }
+
+    /// Device pixels per GPUI pixel.
+    pub(super) fn gpui_scale_factor(&self) -> f32 {
+        self.content_scale.scale_factor(self.scale_factor)
     }
 }
 

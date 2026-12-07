@@ -69,4 +69,11 @@ impl DisplayState {
         }
         self.caret = Some(key);
     }
+
+    /// The window's content scale changed, so the caret is elsewhere on the
+    /// screen even where GPUI reports the same rectangle.
+    pub(crate) fn rescaled(&mut self, sink: &impl Sink) {
+        self.caret = None;
+        sink.set_needs_update();
+    }
 }

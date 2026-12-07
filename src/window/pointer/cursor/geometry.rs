@@ -1,5 +1,5 @@
-//! Pointer shapes and locations use UIKit points, matching GPUI logical
-//! pixels. Screen scale changes rasterization, never these coordinates.
+//! Pointer shapes and locations use UIKit points at every content scale.
+//! Screen scale changes rasterization, never these coordinates.
 
 use gpui::CursorStyle;
 use objc2_core_foundation::{CGPoint, CGRect};

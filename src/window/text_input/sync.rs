@@ -63,6 +63,12 @@ impl GPUITextInputView {
         self.schedule_flush();
     }
 
+    /// The caret is elsewhere in points, with the text and the selection
+    /// unchanged: only the input mode indicator has to follow.
+    pub(super) fn reread_caret(&self) {
+        self.selection_display(|display| display.rescaled());
+    }
+
     /// The handler's current state, or the default when GPUI has none.
     pub(super) fn read_snapshot(&self) -> TextState {
         self.with_handler(TextState::sample).unwrap_or_default()

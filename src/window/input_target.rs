@@ -10,6 +10,8 @@ use super::client_lifetime::ClientLifetime;
 use gpui::{Capslock, Modifiers, PlatformInput, PlatformInputHandler};
 
 use super::{
+    content_scale::ContentScale,
+    convert,
     keyboard::{ResignContext, ResignReason},
     state::{Window, call},
 };
@@ -225,10 +227,14 @@ impl InputTarget {
         window.with_input_handler_inner(f)
     }
 
-    /// The window's scale factor, to convert between points and GPUI pixels.
-    pub(crate) fn scale_factor(&self) -> f32 {
+    /// The display's device pixels per point and the window's content scale,
+    /// to convert between GPUI pixels and points on the display's grid.
+    pub(crate) fn scales(&self) -> (f32, ContentScale) {
         self.live_window()
-            .map_or(1.0, |window| window.state.borrow().scale_factor)
+            .map_or((1.0, ContentScale::ONE), |window| {
+                let state = window.state.borrow();
+                (state.scale_factor, state.content_scale)
+            })
     }
 
     pub(crate) fn accessibility_label(&self) -> String {
@@ -352,7 +358,7 @@ impl InputTarget {
 impl Window {
     /// Sends `input` to GPUI and returns whether it was handled. Modifier
     /// state is recorded first, so `PlatformWindow::modifiers` agrees with the
-    /// event GPUI is handling.
+    /// event GPUI is handling. Geometry in `input` is in points.
     pub(super) fn dispatch(&self, input: PlatformInput) -> bool {
         let _entry = crate::native_operation::refused();
         if matches!(&input, PlatformInput::KeyDown(_) | PlatformInput::KeyUp(_)) {
@@ -383,7 +389,7 @@ impl Window {
     fn dispatch_inner(&self, input: PlatformInput) -> bool {
         #[cfg(feature = "test-support")]
         let _depth = super::retirement_probe::NativeCutCounter::DispatchDepth.scope();
-        {
+        let scale = {
             let mut state = self.state.borrow_mut();
             if state.closed {
                 return false;
@@ -397,7 +403,9 @@ impl Window {
                 PlatformInput::KeyUp(event) => state.modifiers = event.keystroke.modifiers,
                 _ => {}
             }
-        }
+            state.content_scale
+        };
+        let input = convert::logical_input(input, scale);
         call(&self.callbacks.input, |callback| !callback(input).propagate).unwrap_or(false)
     }
 

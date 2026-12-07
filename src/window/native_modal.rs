@@ -450,7 +450,8 @@ impl Window {
         {
             request.query.clone_from(&session.last_query);
         }
-        let panel = Rc::new(Panel::new(binding, &request, self.mtm));
+        let scale = self.state.borrow().content_scale;
+        let panel = Rc::new(Panel::new(binding, &request, scale, self.mtm));
         panel.configure(&request, &self.view);
         if let Some(session) = self
             .native_search

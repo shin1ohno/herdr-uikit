@@ -34,7 +34,7 @@ impl PlatformWindow for IosWindow {
     }
 
     fn bounds(&self) -> Bounds<Pixels> {
-        self.window.state.borrow().bounds
+        self.window.state.borrow().logical_bounds()
     }
 
     fn is_maximized(&self) -> bool {
@@ -51,7 +51,7 @@ impl PlatformWindow for IosWindow {
     }
 
     fn content_size(&self) -> Size<Pixels> {
-        self.window.state.borrow().bounds.size
+        self.window.state.borrow().logical_bounds().size
     }
 
     fn resize(&mut self, size: Size<Pixels>) {
@@ -62,7 +62,7 @@ impl PlatformWindow for IosWindow {
     }
 
     fn scale_factor(&self) -> f32 {
-        self.window.state.borrow().scale_factor
+        self.window.state.borrow().gpui_scale_factor()
     }
 
     fn appearance(&self) -> WindowAppearance {
@@ -87,7 +87,7 @@ impl PlatformWindow for IosWindow {
     }
 
     fn mouse_position(&self) -> Point<Pixels> {
-        self.window.state.borrow().mouse_position
+        self.window.state.borrow().logical_mouse_position()
     }
 
     fn modifiers(&self) -> Modifiers {
@@ -255,7 +255,7 @@ impl PlatformWindow for IosWindow {
     }
 
     fn insets(&self) -> WindowInsets {
-        self.window.state.borrow().insets.clone()
+        self.window.state.borrow().logical_insets()
     }
 
     fn on_insets_changed(&self, callback: Box<dyn FnMut(WindowInsets)>) {

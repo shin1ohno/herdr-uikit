@@ -178,7 +178,7 @@ impl Window {
             }
             state.insets.ime.bottom = bottom;
             state.force_render = true;
-            state.insets.clone()
+            state.logical_insets()
         };
         call(&self.callbacks.insets_changed, |callback| callback(insets));
     }

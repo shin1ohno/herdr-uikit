@@ -46,7 +46,10 @@ pub enum NativeSearchPresentation {
     Sheet,
 }
 
-/// Colors and point sizes; everything else is UIKit's.
+/// Colors and font sizes; everything else is UIKit's. Sizes are GPUI pixels,
+/// as a GPUI label's are: the panel multiplies them, and its own layout, by
+/// the window's content scale when it is presented
+/// (`set_window_content_scale`), and keeps that scale until it closes.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct NativeSearchStyle {
     pub background: Rgba,
@@ -116,7 +119,7 @@ pub struct NativeSearchResults {
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct NativeSearchRequest {
-    /// The control the panel belongs to, in the drawing view's points.
+    /// The control the panel belongs to, in GPUI pixels.
     pub anchor: Bounds<Pixels>,
     pub presentation: NativeSearchPresentation,
     pub title: String,
@@ -125,7 +128,7 @@ pub struct NativeSearchRequest {
     pub placeholder: String,
     /// The field's initial text (a kept filter).
     pub query: String,
-    /// Preferred content size in points; UIKit may clamp it.
+    /// Preferred content size in GPUI pixels; UIKit may clamp it.
     pub width: f32,
     pub height: f32,
     pub style: NativeSearchStyle,
