@@ -3,9 +3,12 @@
 use objc2::MainThreadMarker;
 
 /// How far `window`'s top corners must be kept clear past its safe area, per
-/// edge, in points: the drawing view's safe area with horizontal corner
+/// edge, in GPUI pixels: the drawing view's safe area with horizontal corner
 /// adaptation, less `safeAreaInsets`, never negative. Edges are physical, as
-/// UIKit reports them. With iPadOS 26's window controls showing it covers
+/// UIKit reports them, and the sizes below are its points, which are GPUI
+/// pixels at a content scale of 1.0 (`set_window_content_scale`).
+///
+/// With iPadOS 26's window controls showing it covers
 /// them (66 pt on the left of a narrow windowed iPadOS 26.5 window); without
 /// them UIKit still reports the window's corner allowance (5.5-9.5 pt). On a
 /// Mac running the iPad app with its content under the hidden title bar, at

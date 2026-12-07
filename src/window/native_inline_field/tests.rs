@@ -13,12 +13,13 @@ use std::rc::Weak;
 use objc2::{MainThreadMarker, msg_send, rc::Retained, runtime::AnyObject};
 use objc2_core_foundation::CGRect;
 use objc2_foundation::{NSRange, NSString};
-use objc2_ui_kit::{UIColor, UITextFieldViewMode, UIView};
+use objc2_ui_kit::{UIColor, UIFont, UITextFieldViewMode, UIView};
 
 use super::controller::{Binding, Controller, Hint};
 use super::policy::Rect;
 use super::{SessionId, gate};
 use crate::native_inline_field::{NativeInlineFieldRequest, NativeInlineFieldStyle};
+use crate::window::content_scale::ContentScale;
 
 fn request(text: &str) -> NativeInlineFieldRequest {
     NativeInlineFieldRequest {
@@ -37,7 +38,7 @@ fn controller(text: &str, mtm: MainThreadMarker) -> Controller {
         window: Weak::new(),
         session: SessionId(1),
     };
-    Controller::new(binding, &request(text), mtm)
+    Controller::new(binding, &request(text), ContentScale::ONE, mtm)
 }
 
 fn rgba(color: &UIColor) -> [f64; 4] {
@@ -60,6 +61,11 @@ fn same(color: Option<Retained<UIColor>>, expected: gpui::Rgba) -> bool {
 /// `view`'s frame in `root`'s coordinates.
 fn frame_in(view: &UIView, root: &UIView) -> CGRect {
     view.convertRect_toView(view.bounds(), Some(root))
+}
+
+fn point_size(font: &UIFont) -> f64 {
+    // SAFETY: UIFont's getter, on the main thread.
+    unsafe { font.pointSize() }
 }
 
 fn within(a: CGRect, b: Rect) -> bool {
@@ -242,6 +248,58 @@ fn set_frame_within_1pt(mtm: MainThreadMarker) {
     eprintln!("INLINE_UIKIT_PASS set_frame_within_1pt");
 }
 
+/// A field whose window's content scale changes takes every size of its style
+/// at the new scale, and at 1.0 the sizes it opened with.
+fn sizes_follow_content_scale(mtm: MainThreadMarker) {
+    let c = controller("zsh", mtm);
+    let style = NativeInlineFieldStyle::default();
+    // A label at (40, 100), 50 x 20 GPUI pixels.
+    for value in [1.25_f32, 2.0, 1.0] {
+        let scale = ContentScale::new(value).unwrap_or(ContentScale::ONE);
+        c.rescale(scale);
+        c.place(
+            Rect {
+                x: 40.0 * value,
+                y: 100.0 * value,
+                w: 50.0 * value,
+                h: 20.0 * value,
+            },
+            None,
+        );
+        let outer = c
+            .field_view()
+            .superview()
+            .and_then(|inner| inner.superview());
+        let shown = outer.as_ref().map(|outer| frame_in(outer, &c.overlay));
+        let expected = Rect {
+            x: (40.0 - style.outset_h) * value,
+            y: (100.0 - style.outset_v) * value,
+            w: style.min_width * value,
+            h: (20.0 + 2.0 * style.outset_v) * value,
+        };
+        assert!(
+            shown.is_some_and(|shown| within(shown, expected)),
+            "sizes_follow_content_scale: at {value} the box is {shown:?}, not {expected:?}"
+        );
+        let font = c.field.font().map_or(0.0, |font| point_size(&font));
+        assert!(
+            (font - f64::from(style.font_size * value)).abs() < 0.01,
+            "sizes_follow_content_scale: font {font} at {value}"
+        );
+        let hint = c.hint.font().map_or(0.0, |font| point_size(&font));
+        assert!(
+            (hint - f64::from(style.hint_size * value)).abs() < 0.01,
+            "sizes_follow_content_scale: hint font {hint} at {value}"
+        );
+        let radius = outer.as_ref().map_or(0.0, |o| o.layer().cornerRadius());
+        assert!(
+            (radius - f64::from(style.corner_radius * value)).abs() < 0.01,
+            "sizes_follow_content_scale: corner radius {radius} at {value}"
+        );
+    }
+    eprintln!("INLINE_UIKIT_PASS sizes_follow_content_scale");
+}
+
 fn hidden_outside_clip(mtm: MainThreadMarker) {
     let c = controller("zsh", mtm);
     let label = Rect {
@@ -317,6 +375,7 @@ pub(crate) fn run() {
     paste_200_cut_to_160(mtm);
     typed_beyond_limit_cut(mtm);
     set_frame_within_1pt(mtm);
+    sizes_follow_content_scale(mtm);
     hidden_outside_clip(mtm);
     escape_press_decision(mtm);
     eprintln!("INLINE_UIKIT_PASS all");

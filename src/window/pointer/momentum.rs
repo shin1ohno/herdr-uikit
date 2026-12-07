@@ -16,7 +16,7 @@
 use std::time::Instant;
 
 /// The slowest lift that coasts, in points a second: GPUI's own fling
-/// threshold for touch pans (`min_fling_velocity`).
+/// threshold for touch pans (`min_fling_velocity`) at a content scale of 1.0.
 pub(crate) const START_SPEED: f32 = 50.;
 /// A coast ends once slower than this, in points a second.
 pub(crate) const STOP_SPEED: f32 = 4.;

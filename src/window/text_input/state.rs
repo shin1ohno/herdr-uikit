@@ -99,7 +99,8 @@ pub(in crate::window) struct Ivars {
     /// The text state as UIKit last knew it, to tell it about changes GPUI
     /// made on its own (focus moves, edits by key bindings).
     pub(super) snapshot: RefCell<TextState>,
-    /// The caret GPUI last reported, for geometry the handler cannot give.
+    /// The caret GPUI last reported, in its pixels, for geometry the handler
+    /// cannot give.
     pub(super) caret: Cell<Option<Bounds<Pixels>>>,
     pub(super) input_delegate: RefCell<Weak<ProtocolObject<dyn UITextInputDelegate>>>,
     pub(super) marked_text_style: RefCell<Option<Retained<AnyObject>>>,

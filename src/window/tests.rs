@@ -1,3 +1,4 @@
+mod content_scale;
 mod hover;
 mod menu_commands;
 mod scene_requests;

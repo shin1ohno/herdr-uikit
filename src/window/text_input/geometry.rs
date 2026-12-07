@@ -2,26 +2,31 @@
 //! dictation and caps lock indicators, and the software keyboard's caret
 //! avoidance.
 //!
-//! GPUI's `Pixels` are logical units and its scale factor maps them to device
-//! pixels, exactly as UIKit points relate to device pixels, so a window
-//! coordinate in `Pixels` is a point in the `GPUIView`, which this view
-//! reports as its `textInputView`. The scale factor snaps rectangles outward
-//! to whole device pixels so UIKit's indicators line up with what GPUI drew.
+//! GPUI's window coordinates and the points of the `GPUIView`, which this view
+//! reports as its `textInputView`, share an origin and differ by the window's
+//! content scale. The display's scale factor snaps rectangles outward to whole
+//! device pixels so UIKit's indicators line up with what GPUI drew.
 
 use gpui::{Bounds, Pixels, Point, px};
 use objc2_core_foundation::{CGFloat, CGPoint, CGRect, CGSize};
 
-/// UIKit's caret is two points wide; GPUI reports a zero-width range.
-const CARET_WIDTH: f32 = 2.0;
+use crate::window::content_scale::ContentScale;
 
-/// `bounds` as a UIKit rectangle, snapped outward to the device-pixel grid.
-pub(super) fn rect(bounds: Bounds<Pixels>, scale_factor: f32) -> CGRect {
+/// UIKit's caret is two points wide at every content scale; GPUI reports a
+/// zero-width range.
+const CARET_WIDTH: f64 = 2.0;
+
+/// `bounds` as a UIKit rectangle, snapped outward to the device-pixel grid of
+/// a display with `scale_factor` device pixels per point.
+pub(super) fn rect(bounds: Bounds<Pixels>, scale_factor: f32, content: ContentScale) -> CGRect {
     let left = bounds.origin.x.as_f32();
     let top = bounds.origin.y.as_f32();
     let right = left + bounds.size.width.as_f32().max(0.0);
     let bottom = top + bounds.size.height.as_f32().max(0.0);
-    let (left, top) = (snap_down(left, scale_factor), snap_down(top, scale_factor));
-    let (right, bottom) = (snap_up(right, scale_factor), snap_up(bottom, scale_factor));
+    let down = |logical| content.snap_down(logical, scale_factor);
+    let up = |logical| content.snap_up(logical, scale_factor);
+    let (left, top) = (down(left), down(top));
+    let (right, bottom) = (up(right), up(bottom));
     CGRect::new(
         CGPoint::new(CGFloat::from(left), CGFloat::from(top)),
         CGSize::new(CGFloat::from(right - left), CGFloat::from(bottom - top)),
@@ -29,18 +34,18 @@ pub(super) fn rect(bounds: Bounds<Pixels>, scale_factor: f32) -> CGRect {
 }
 
 /// The caret at the start of `bounds`, as wide as UIKit draws one.
-pub(super) fn caret(bounds: Bounds<Pixels>, scale_factor: f32) -> CGRect {
+pub(super) fn caret(bounds: Bounds<Pixels>, scale_factor: f32, content: ContentScale) -> CGRect {
     let mut caret = bounds;
-    caret.size.width = px(CARET_WIDTH);
-    rect(caret, scale_factor)
+    caret.size.width = px(content.to_logical(CARET_WIDTH));
+    rect(caret, scale_factor, content)
 }
 
 /// A point UIKit reports in the `textInputView`, in GPUI window coordinates.
-pub(super) fn point(point: CGPoint) -> Point<Pixels> {
-    // GPUI geometry is f32; the narrowing is the precision GPUI works in.
-    #[allow(clippy::cast_possible_truncation, reason = "GPUI coordinates are f32")]
-    let (x, y) = (point.x as f32, point.y as f32);
-    gpui::point(px(x), px(y))
+pub(super) fn point(point: CGPoint, content: ContentScale) -> Point<Pixels> {
+    gpui::point(
+        px(content.to_logical(point.x)),
+        px(content.to_logical(point.y)),
+    )
 }
 
 /// The point at the middle of the line `lines` away from the caret in
@@ -55,20 +60,4 @@ pub(super) fn line_point(caret: Bounds<Pixels>, lines: isize) -> Option<Point<Pi
     let lines = lines as f32;
     let y = caret.origin.y.as_f32() + height * (lines + 0.5);
     Some(gpui::point(caret.origin.x, px(y)))
-}
-
-fn snap_down(value: f32, scale_factor: f32) -> f32 {
-    if scale_factor.is_finite() && scale_factor > 0.0 {
-        (value * scale_factor).floor() / scale_factor
-    } else {
-        value
-    }
-}
-
-fn snap_up(value: f32, scale_factor: f32) -> f32 {
-    if scale_factor.is_finite() && scale_factor > 0.0 {
-        (value * scale_factor).ceil() / scale_factor
-    } else {
-        value
-    }
 }

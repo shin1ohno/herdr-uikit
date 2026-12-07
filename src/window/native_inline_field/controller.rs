@@ -34,7 +34,7 @@ use crate::native_inline_field::{NativeInlineFieldRequest, NativeInlineFieldStyl
 use crate::window::native_modal::{
     color, committed_text, marked, set_accessibility_label, set_identifier, set_return_key_type,
 };
-use crate::window::state::Window;
+use crate::window::{content_scale::ContentScale, state::Window};
 
 /// Which session and window a UIKit object belongs to.
 pub(super) struct Binding {
@@ -309,6 +309,24 @@ fn cg(rect: Rect) -> CGRect {
     )
 }
 
+/// `style` with its lengths, font sizes included, in points.
+fn in_points(style: NativeInlineFieldStyle, scale: ContentScale) -> NativeInlineFieldStyle {
+    let points = |logical: f32| scale.to_points(logical) as f32;
+    NativeInlineFieldStyle {
+        font_size: points(style.font_size),
+        border_width: points(style.border_width),
+        corner_radius: points(style.corner_radius),
+        padding_h: points(style.padding_h),
+        padding_v: points(style.padding_v),
+        hint_size: points(style.hint_size),
+        hint_gap: points(style.hint_gap),
+        outset_h: points(style.outset_h),
+        outset_v: points(style.outset_v),
+        min_width: points(style.min_width),
+        ..style
+    }
+}
+
 /// `UIFont.systemFontOfSize:weight:` (objc2-ui-kit puts it behind a feature
 /// this crate does not enable).
 fn system_font(size: f32, weight: f32) -> Retained<UIFont> {
@@ -354,7 +372,10 @@ pub(crate) struct Controller {
     pub(super) field: Retained<Field>,
     pub(super) hint: Retained<UILabel>,
     pub(super) target: Retained<Target>,
+    /// The consumer's style, in GPUI pixels.
     style: NativeInlineFieldStyle,
+    /// The content scale the sizes were last set for.
+    scale: Cell<ContentScale>,
     /// The field's rectangle and whether it is hidden, in overlay points.
     pub(super) placed: Cell<(Rect, bool)>,
 }
@@ -363,6 +384,7 @@ impl Controller {
     pub(super) fn new(
         binding: impl Fn() -> Binding,
         request: &NativeInlineFieldRequest,
+        scale: ContentScale,
         mtm: MainThreadMarker,
     ) -> Self {
         let style = request.style;
@@ -387,15 +409,9 @@ impl Controller {
         overlay.addSubview(&container);
         let outer = UIView::initWithFrame(UIView::alloc(mtm), zero);
         outer.setBackgroundColor(Some(&color(style.border)));
-        outer
-            .layer()
-            .setCornerRadius(f64::from(style.corner_radius));
         container.addSubview(&outer);
         let inner = UIView::initWithFrame(UIView::alloc(mtm), zero);
         inner.setBackgroundColor(Some(&color(style.background)));
-        inner.layer().setCornerRadius(f64::from(
-            (style.corner_radius - style.border_width).max(0.0),
-        ));
         outer.addSubview(&inner);
 
         let target = Target::alloc(mtm).set_ivars(TargetState {
@@ -423,7 +439,6 @@ impl Controller {
         field.setBorderStyle(UITextBorderStyle::None);
         field.setBackgroundColor(Some(&UIColor::clearColor()));
         field.setTextColor(Some(&color(style.text)));
-        field.setFont(Some(&system_font(style.font_size, style.font_weight)));
         field.setClearButtonMode(UITextFieldViewMode::Never);
         // SAFETY: a UIColor for the caret and the selection.
         unsafe { field.setTintColor(Some(&color(style.tint))) };
@@ -442,16 +457,13 @@ impl Controller {
 
         let hint = UILabel::initWithFrame(UILabel::alloc(mtm), zero);
         set_identifier(&hint, &ids.hint);
-        // SAFETY: a UIColor and a UIFont for the label.
-        unsafe {
-            hint.setTextColor(Some(&color(style.hint_color)));
-            hint.setFont(Some(&UIFont::systemFontOfSize(f64::from(style.hint_size))));
-        }
+        // SAFETY: a UIColor for the label.
+        unsafe { hint.setTextColor(Some(&color(style.hint_color))) };
         hint.setHidden(true);
         overlay.addSubview(&hint);
         *target.ivars().label.borrow_mut() = Some(hint.clone());
 
-        Self {
+        let this = Self {
             controller,
             overlay,
             container,
@@ -461,14 +473,44 @@ impl Controller {
             hint,
             target,
             style,
+            scale: Cell::new(scale),
             placed: Cell::new((Rect::default(), true)),
+        };
+        this.apply_sizes();
+        this
+    }
+
+    /// Takes the window's content scale; `place` then lays the field out.
+    pub(super) fn rescale(&self, scale: ContentScale) {
+        if self.scale.replace(scale) != scale {
+            self.apply_sizes();
+            self.hint.sizeToFit();
+        }
+    }
+
+    /// Sets the sizes that do not depend on where the label is: the fonts and
+    /// the corners.
+    fn apply_sizes(&self) {
+        let style = in_points(self.style, self.scale.get());
+        self.outer
+            .layer()
+            .setCornerRadius(f64::from(style.corner_radius));
+        self.inner.layer().setCornerRadius(f64::from(
+            (style.corner_radius - style.border_width).max(0.0),
+        ));
+        self.field
+            .setFont(Some(&system_font(style.font_size, style.font_weight)));
+        // SAFETY: a UIFont for the label.
+        unsafe {
+            self.hint
+                .setFont(Some(&UIFont::systemFontOfSize(f64::from(style.hint_size))));
         }
     }
 
     /// Lays the field over `label` (overlay points), showing only its part
     /// inside `clip`; with nothing inside, the field hides and keeps editing.
     pub(super) fn place(&self, label: Rect, clip: Option<Rect>) {
-        let style = self.style;
+        let style = in_points(self.style, self.scale.get());
         let frame = policy::field_rect(label, style.outset_h, style.outset_v, style.min_width);
         let (shown, hidden) = policy::visible(frame, clip);
         self.placed.set((frame, hidden));

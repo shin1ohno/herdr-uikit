@@ -6,21 +6,13 @@
 
 use std::rc::{Rc, Weak};
 
-use gpui::{Bounds, Pixels};
-use objc2_core_foundation::{CGPoint, CGRect, CGSize};
+use objc2_core_foundation::CGRect;
 
 use super::controller::{Binding, Controller};
 use super::policy::Rect;
 use super::{Session, SessionId};
 use crate::native_inline_field::NativeInlineFieldRequest;
-use crate::window::state::Window;
-
-fn cg(bounds: Bounds<Pixels>) -> CGRect {
-    CGRect::new(
-        CGPoint::new(f64::from(bounds.origin.x), f64::from(bounds.origin.y)),
-        CGSize::new(f64::from(bounds.size.width), f64::from(bounds.size.height)),
-    )
-}
+use crate::window::{convert, state::Window};
 
 fn rect(rect: CGRect) -> Rect {
     Rect {
@@ -45,7 +37,8 @@ impl Window {
             window: weak.clone(),
             session: id,
         };
-        let controller = Rc::new(Controller::new(binding, &request, self.mtm));
+        let scale = self.state.borrow().content_scale;
+        let controller = Rc::new(Controller::new(binding, &request, scale, self.mtm));
         if let Some(session) = self
             .native_search
             .borrow_mut()
@@ -92,8 +85,22 @@ impl Window {
         );
     }
 
+    /// The content scale changed: the field takes the new sizes and covers its
+    /// label again, also when the label kept its place in GPUI's pixels.
+    pub(in crate::window) fn content_scale_changed_inline(&self) {
+        let id = self
+            .native_search
+            .borrow()
+            .as_ref()
+            .and_then(Session::inline)
+            .map(|s| s.id);
+        if let Some(id) = id {
+            self.place_inline(id);
+        }
+    }
+
     /// Lays the field over the session's latest label rectangle, converted
-    /// from the drawing view's points to the overlay's.
+    /// from GPUI's pixels to the drawing view's points to the overlay's.
     pub(super) fn place_inline(&self, id: SessionId) {
         let placement = self
             .native_search
@@ -105,9 +112,13 @@ impl Window {
         let Some((controller, frame, clip)) = placement else {
             return;
         };
+        let scale = self.state.borrow().content_scale;
         let overlay = &controller.overlay;
-        let label = rect(overlay.convertRect_fromView(cg(frame), Some(&self.view)));
-        let clip = clip.map(|clip| rect(overlay.convertRect_fromView(cg(clip), Some(&self.view))));
-        controller.place(label, clip);
+        let in_overlay = |bounds| {
+            let points = convert::cg_rect(bounds, scale);
+            rect(overlay.convertRect_fromView(points, Some(&self.view)))
+        };
+        controller.rescale(scale);
+        controller.place(in_overlay(frame), clip.map(in_overlay));
     }
 }

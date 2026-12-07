@@ -20,6 +20,7 @@
 //! | `scene`, `requests` | Which scene hosts which window; scene requests to the system |
 //! | `view` | The `GpuiView` class and what it forwards |
 //! | `layout` | Size, scale, appearance, safe area, window controls, and keyboard insets |
+//! | `content_scale`, `convert` | Between UIKit's points and GPUI's pixels |
 //! | `frame` | The display link, frames on demand, the keyboard animation |
 //! | `touch`, `pointer` | Touches and clicks; hover, scroll, and UIKit pointer shapes |
 //! | `input_target`, `text_input`, `text_state` | Keyboard and text input |
@@ -27,6 +28,7 @@
 //! | `platform_window` | `gpui::PlatformWindow` over the above |
 
 mod client_lifetime;
+pub(crate) mod content_scale;
 mod convert;
 mod direction;
 pub(crate) mod edit_menu;
@@ -85,8 +87,8 @@ pub(crate) use self::retirement::{retire_text_input_session, text_input_session_
 pub(crate) use self::scene::{
     active_window, keyboard_bar_queue, keyboard_placement, scene_activation_changed,
     scene_connected, scene_disconnected, scene_geometry_changed, set_keyboard_accessory,
-    set_keyboard_bar, set_native_edit_availability, window_control_insets, window_fills_screen,
-    window_stack,
+    set_keyboard_bar, set_native_edit_availability, set_window_content_scale, window_content_scale,
+    window_control_insets, window_fills_screen, window_stack,
 };
 #[cfg(target_abi = "sim")]
 pub(crate) use self::scene::{keyboard_placement_sample, text_input_language};

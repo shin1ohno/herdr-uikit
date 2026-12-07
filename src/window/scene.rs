@@ -25,6 +25,7 @@ use objc2_ui_kit::{
 };
 
 use super::{
+    content_scale::ContentScale,
     input_diagnostics,
     lifecycle::diagnose,
     requests::{Answer, RequestId, Requests},
@@ -317,7 +318,42 @@ pub(crate) fn window_control_insets(
             .find(|window| window.handle == handle)
     })?;
     let state = window.state.borrow();
-    (!state.closed).then_some(state.window_controls)
+    (!state.closed).then(|| state.logical_window_controls())
+}
+
+/// Asks for `handle`'s content scale (`crate::set_window_content_scale`);
+/// false for a window not found or closed.
+pub(crate) fn set_window_content_scale(
+    handle: AnyWindowHandle,
+    scale: ContentScale,
+    _mtm: MainThreadMarker,
+) -> bool {
+    let Some(window) = menu_window(handle) else {
+        return false;
+    };
+    {
+        let mut state = window.state.borrow_mut();
+        if state.closed {
+            return false;
+        }
+        if state.requested_content_scale == scale {
+            return true;
+        }
+        state.requested_content_scale = scale;
+    }
+    // Applying it lays out and draws, which GPUI's update cannot be under.
+    window.defer(Window::apply_content_scale);
+    true
+}
+
+/// The content scale in force for a window in a connected scene.
+pub(crate) fn window_content_scale(
+    handle: AnyWindowHandle,
+    _mtm: MainThreadMarker,
+) -> Option<ContentScale> {
+    let window = menu_window(handle)?;
+    let state = window.state.borrow();
+    (!state.closed).then_some(state.content_scale)
 }
 
 /// Whether a window in a connected scene fills its screen, so its status bar

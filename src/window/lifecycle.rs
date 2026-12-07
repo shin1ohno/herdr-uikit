@@ -24,6 +24,7 @@ use objc2_quartz_core::CALayer;
 use objc2_ui_kit::{UISceneActivationState, UIViewAutoresizing, UIWindow, UIWindowScene};
 
 use super::{
+    content_scale::ContentScale,
     convert,
     input_diagnostics::{self, DismissalCause, Press, Recovery, Responder},
     input_target::InputTarget,
@@ -62,7 +63,8 @@ impl Window {
         };
         let metal_layer = metal_layer(&renderer);
         Rc::new_cyclic(|window: &Weak<Self>| {
-            let view = GpuiView::new(mtm, window.clone(), convert::cg_rect(bounds));
+            let frame = convert::cg_rect(bounds, ContentScale::ONE);
+            let view = GpuiView::new(mtm, window.clone(), frame);
             if let Some(layer) = &metal_layer {
                 view.layer().addSublayer(layer);
             }

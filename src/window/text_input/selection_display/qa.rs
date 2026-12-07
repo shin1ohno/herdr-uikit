@@ -56,7 +56,7 @@ pub(in crate::window) fn sample(
     display: Option<&SelectionDisplay>,
     drawing_view: &UIView,
 ) -> InputModeIndicatorState {
-    let scale_factor = view.ivars().target.scale_factor();
+    let (scale_factor, content) = view.ivars().target.scales();
     let interaction = display.map(|display| &display.interaction);
     InputModeIndicatorState {
         text_first_responder: view.isFirstResponder(),
@@ -79,7 +79,7 @@ pub(in crate::window) fn sample(
             .ivars()
             .caret
             .get()
-            .map(|caret| array(geometry::caret(caret, scale_factor))),
+            .map(|caret| array(geometry::caret(caret, scale_factor, content))),
         needs_update_calls: display.map_or(0, |display| display.needs_update_calls.get()),
     }
 }

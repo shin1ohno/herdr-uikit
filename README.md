@@ -54,6 +54,9 @@ What it provides:
   transparent cursor view; see `docs/input-mode-indicator.md`.
 - **Window controls.** Per-window insets for iPadOS 26's window controls;
   see [Window controls](#window-controls).
+- **Content scale.** `set_window_content_scale` enlarges everything in one
+  window, text, boxes and spacing, and keeps it sharp; see
+  [Content scale](#content-scale).
 - **Everything else.** A GCD dispatcher, the pasteboard, thermal state, and
   idle-timer control.
 
@@ -204,9 +207,10 @@ and right a second time.
 On the main thread, call
 `herdr_uikit::window_control_insets(window.window_handle())` to read how far
 iPadOS 26's window controls extend into that window past its plain safe area.
-It returns `gpui::Edges<gpui::Pixels>` in points, using UIKit's physical edges:
-the drawing view's safe area with horizontal corner adaptation, less
-`safeAreaInsets`, clamped to zero per edge.
+It returns `gpui::Edges<gpui::Pixels>`, using UIKit's physical edges: the
+drawing view's safe area with horizontal corner adaptation, less
+`safeAreaInsets`, clamped to zero per edge. The sizes below are UIKit points,
+which are GPUI pixels at a [content scale](#content-scale) of 1.0.
 
 With the controls showing, the value covers them: on the iPadOS 26.5
 simulator a narrow windowed window reports 66 pt on the left and 9.5 pt on
@@ -238,6 +242,51 @@ right-to-left app) even if the Mac reports less, and
 not only a sidebar header, then starts past the insets. On an iPad the scene
 asks for the automatic style, which UIKit uses when the method is absent,
 `traffic_lights_over_content()` is false, and nothing else changes.
+
+## Content scale
+
+```rust
+let window = window.window_handle();
+herdr_uikit::set_window_content_scale(window, 1.25); // -> bool: accepted
+herdr_uikit::window_content_scale(window);           // -> f32: in force now
+```
+
+A window opens at 1.0, where one GPUI pixel is one UIKit point. At scale `s`
+GPUI sees a window of its size in points divided by `s`, with a scale factor of
+the display's times `s`: everything the app draws is `s` times as large, at the
+display's full resolution. The Metal drawable keeps the view's size in device
+pixels at every scale.
+
+- **Accepted values** are 1.0 to 3.0. Any other, NaN and infinity included, is
+  refused, not clamped: the setter returns `false` and nothing changes. It also
+  returns `false` off the main thread and for a window in no live scene. A
+  window the system has not given its scene yet is such a window, also in its
+  first render: set the scale from each render, or again until it is accepted.
+- **Units.** Everything the app reads or passes is in GPUI pixels, font sizes
+  included. GPUI's sizes, insets, input positions and scroll distances,
+  `window_control_insets`, the edit menu's position, and the frames, sizes and
+  styles of the native inline field and search panel are converted by this
+  crate, so an app never multiplies by the scale itself. A native field given a
+  label's font size matches that label at every scale.
+- **Timing.** The change is made on the next main-queue turn, never inside the
+  GPUI update that asks for it, and the last value asked for wins. One layout
+  pass gives GPUI the new size, scale factor and insets, runs the window's
+  bounds observers and redraws every view. Setting the same value again does
+  nothing. Present a native field or panel before or after a change, not in the
+  same update, where its rectangle is measured at the old scale.
+- **What is open.** A native inline field follows a change. A search panel keeps
+  the scale it was presented with, and an edit menu its place, until they close.
+- **What keeps its size.** System UI: the keyboard and its bars, the edit menu,
+  the pointer, the caret's width. `gpui::PlatformDisplay` bounds and the
+  `test-support` QA values stay in points.
+- **Gestures.** GPUI's touch thresholds are in GPUI pixels, so a finger moves
+  `s` times as far before a tap becomes a pan (8 points at 1.0, 16 at 2.0). A
+  trackpad's coasting keeps its feel in points.
+
+Inside the crate a window's state is in UIKit points, except the caret and the
+inline field's label, kept in GPUI pixels as reported because they must follow
+a change. `src/window/convert.rs` converts where a value passes to or from GPUI,
+with the arithmetic in `src/window/content_scale.rs`.
 
 ## Building
 
@@ -286,6 +335,20 @@ The inline field's std-only decisions also run on the host
 `python3 scripts/native_inline_field_mutations.py host` requires each guarded
 decision's test to fail when the decision is removed. Its UIApplicationMain
 probe and UIKit mutations are in `docs/native-inline-field.md`, "Tests".
+
+The content scale's arithmetic runs on the host too (`tests/content_scale.rs`).
+`examples/content_scale_probe` runs under `UIApplicationMain` at 1.0, 1.25 and
+2.0: it finds its elements on a screenshot and compares them with the caret and
+IME rectangles, the inline field, the edit menu and the search panel, and
+XCUITest taps on and beside them. Each mutation takes out one conversion and
+must fail its named assertion:
+
+```sh
+IPHONEOS_DEPLOYMENT_TARGET=26.0 python3 scripts/check-native-search.py \
+  --example content_scale_probe --test ContentScale/testContentScale \
+  --prefix SCALE --output /abs/new/dir
+python3 scripts/content_scale_mutations.py uikit /abs/new/dir
+```
 
 ## Examples
 
@@ -352,8 +415,9 @@ and menu screenshots are separate gates, not established by the unit tests.
 
 ## Explicit native edit menus
 
-Consumers can call `present_native_edit_menu(window, point)` after publishing
-`NativeEditAvailability` and focusing their content. It returns an opaque,
+Consumers can call `present_native_edit_menu(window, point)`, with the point in
+GPUI pixels, after publishing `NativeEditAvailability` and focusing their
+content. It returns an opaque,
 process-unique `NativeEditMenuToken`, or `None` off the main thread, for an
 unknown/closed window, absent availability, inactive scene, or absent key
 responder. UIKit presentation is deferred out of the GPUI update and checks

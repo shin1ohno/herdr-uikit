@@ -31,7 +31,7 @@ pub(crate) struct Inline {
     pub(super) window: Weak<Window>,
     pub(super) queue: InlineQueue,
     pub(super) controller: Option<Rc<controller::Controller>>,
-    /// The label's latest rectangle and clip (`set_frame`).
+    /// The label's latest rectangle and clip (`set_frame`), in GPUI pixels.
     frame: Bounds<Pixels>,
     clip: Option<Bounds<Pixels>>,
     initial: String,

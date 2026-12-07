@@ -96,6 +96,30 @@ fn moved_caret_updates_once() {
     assert_eq!(sink.count(Call::NeedsUpdate) - before, 2);
 }
 
+/// A new content scale moves the caret on the screen while GPUI may report
+/// the rectangle it reported before.
+#[test]
+fn a_new_content_scale_updates_an_unmoved_caret() {
+    let (mut state, sink) = active();
+    let key = caret_key(10.0, 20.0, 2.0, 16.0);
+    state.caret(&sink, key);
+    let before = sink.count(Call::NeedsUpdate);
+    state.rescaled(&sink);
+    assert_eq!(sink.count(Call::NeedsUpdate), before + 1);
+    state.caret(&sink, key);
+    assert_eq!(
+        sink.count(Call::NeedsUpdate),
+        before + 2,
+        "the caret GPUI draws at the new scale is read again"
+    );
+    state.caret(&sink, key);
+    assert_eq!(sink.count(Call::NeedsUpdate), before + 2);
+    assert!(
+        !sink.calls().contains(&Call::SetActivated(false)),
+        "the interaction stays on"
+    );
+}
+
 #[test]
 fn caret_while_inactive_updates_after_acquire() {
     let mut state = DisplayState::default();

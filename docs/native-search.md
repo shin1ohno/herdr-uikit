@@ -10,6 +10,11 @@ dimmed behind at every detent: the dimmed background takes no touches, so a
 tap there neither closes the sheet nor reaches the window. The consumer decides which (yebisu:
 a sheet below 352 pt).
 
+The request's anchor, width, height and font sizes are GPUI pixels. The panel
+multiplies them, its own layout and UIKit's default fonts in it by the window's
+content scale when it is presented (`set_window_content_scale`), and keeps that
+scale until it closes.
+
 The field is first responder while the panel is up. Keys, composition, Paste
 and dictation go to it through UIKit's own responder chain; neither of GPUI's
 views is first responder or in that chain (P0 premise probe,

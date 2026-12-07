@@ -132,6 +132,11 @@ impl SelectionDisplay {
         );
         self.state.borrow_mut().caret(self, key);
     }
+
+    /// The caret's rectangle in points changed with the content scale.
+    pub(super) fn rescaled(&self) {
+        self.state.borrow_mut().rescaled(self);
+    }
 }
 
 impl Sink for SelectionDisplay {

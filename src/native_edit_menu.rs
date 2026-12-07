@@ -29,7 +29,7 @@ impl Drop for NativeEditMenuGuard {
     }
 }
 
-/// Requests a menu in the drawing view's logical point coordinates.
+/// Requests a menu at a position in the window, in GPUI pixels.
 pub fn present_native_edit_menu(
     window: AnyWindowHandle,
     at: Point<Pixels>,

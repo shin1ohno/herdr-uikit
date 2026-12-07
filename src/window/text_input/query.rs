@@ -17,6 +17,7 @@ use objc2_ui_kit::UITextLayoutDirection;
 use super::geometry;
 use super::utf16;
 use super::view_class::GPUITextInputView;
+use crate::window::content_scale::ContentScale;
 
 impl GPUITextInputView {
     pub(super) fn text_in_range(&self, range: Range<usize>) -> Option<String> {
@@ -97,22 +98,21 @@ impl GPUITextInputView {
     fn rect_or_caret(
         &self,
         bounds: Option<Bounds<Pixels>>,
-        to_rect: fn(Bounds<Pixels>, f32) -> CGRect,
+        to_rect: fn(Bounds<Pixels>, f32, ContentScale) -> CGRect,
     ) -> CGRect {
-        let scale_factor = self.ivars().target.scale_factor();
+        let (scale_factor, content) = self.ivars().target.scales();
         match bounds {
-            Some(bounds) => to_rect(bounds, scale_factor),
-            None => self
-                .ivars()
-                .caret
-                .get()
-                .map_or(CGRect::ZERO, |caret| geometry::caret(caret, scale_factor)),
+            Some(bounds) => to_rect(bounds, scale_factor, content),
+            None => self.ivars().caret.get().map_or(CGRect::ZERO, |caret| {
+                geometry::caret(caret, scale_factor, content)
+            }),
         }
     }
 
     /// The character nearest a point in the `textInputView`.
     pub(super) fn closest_offset(&self, point: CGPoint) -> Option<usize> {
-        let point = geometry::point(point);
+        let (_, content) = self.ivars().target.scales();
+        let point = geometry::point(point, content);
         self.with_handler(|handler| handler.character_index_for_point(point))
             .flatten()
     }

@@ -24,7 +24,7 @@ controller, the transition view, the window).
 
 | Field | Meaning |
 |---|---|
-| `frame` | the label the field covers, in the drawing view's points |
+| `frame` | the label the field covers, in GPUI pixels |
 | `clip` | the visible part of the label's scroll area; outside it the field hides and keeps editing |
 | `text`, `select_all` | the initial text; selected on open so typing replaces it |
 | `placeholder`, `accessibility_label` | as UIKit uses them |
@@ -42,7 +42,9 @@ Default style: background `#101419`, border 1 pt `#88c0d0`, corner radius
 4 pt, text `#d8dee9`, placeholder `#6b7080`, caret and selection
 `#88c0d0`, the system UI font at `font_size` and `font_weight` (UIKit's
 `UIFontWeight`), no clear button; the hint 12 pt `#bf616a`, 4 pt below the
-field.
+field. These sizes, `font_size` included, are GPUI pixels: points at a content
+scale of 1.0, and multiplied by the window's scale otherwise
+(`set_window_content_scale`). An open field follows a change of the scale.
 
 ## Session
 

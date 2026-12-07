@@ -7,10 +7,9 @@ pub(super) mod responder_switch;
 pub(crate) mod tests;
 
 use self::{delegate::EditMenuDelegate, responder_switch::SwitchOwner, state::*};
-use super::{scene, state::Window};
+use super::{convert, scene, state::Window};
 use gpui::{AnyWindowHandle, Pixels, Point};
 use objc2::{MainThreadMarker, MainThreadOnly, rc::Retained, runtime::ProtocolObject};
-use objc2_core_foundation::CGPoint;
 use objc2_foundation::NSString;
 use objc2_ui_kit::{UIEditMenuConfiguration, UIEditMenuInteraction, UIView};
 use std::{
@@ -121,6 +120,9 @@ pub(crate) fn present(handle: AnyWindowHandle, at: Point<Pixels>) -> Option<Nati
         return None;
     }
     let token = window.edit_menu.state.borrow_mut().present()?;
+    // `at` was measured at the scale in force now, not the one a change still
+    // queued will set.
+    let at = convert::cg_point(at, window.state.borrow().content_scale);
     // UIKit can query text handlers synchronously. Present after GPUI's update,
     // and revalidate because an intervening dismissal must cancel the request.
     window.defer(move |window| {
@@ -138,7 +140,7 @@ pub(crate) fn present(handle: AnyWindowHandle, at: Point<Pixels>) -> Option<Nati
         let configuration = unsafe {
             UIEditMenuConfiguration::configurationWithIdentifier_sourcePoint(
                 Some(ProtocolObject::from_ref(&*id)),
-                CGPoint::new(f64::from(at.x), f64::from(at.y)),
+                at,
                 window.mtm,
             )
         };
