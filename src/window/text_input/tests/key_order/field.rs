@@ -1,35 +1,23 @@
 //! An editable document as GPUI's input handler. Text it receives goes to the
 //! log beside the keys.
 
-use std::{cell::RefCell, ops::Range, rc::Rc};
+use std::ops::Range;
 
 use gpui::{
     Bounds, Context, EntityInputHandler, IntoElement, Pixels, Point, Render, UTF16Selection,
-    Window, div, point, px, size,
+    Window, div,
 };
 
 use super::log;
 
-#[derive(Clone, Debug, Default)]
-pub(super) struct Document {
-    pub(super) text: Vec<u16>,
-    pub(super) selection: Range<usize>,
-    pub(super) marked: Option<Range<usize>>,
+#[derive(Default)]
+pub(super) struct Field {
+    text: Vec<u16>,
+    selection: Range<usize>,
+    marked: Option<Range<usize>>,
 }
 
-impl Document {
-    pub(super) fn new(text: &str, selection: Range<usize>) -> Self {
-        Self {
-            text: text.encode_utf16().collect(),
-            selection,
-            marked: None,
-        }
-    }
-
-    pub(super) fn string(&self) -> String {
-        String::from_utf16_lossy(&self.text)
-    }
-
+impl Field {
     /// Replaces `range`, the marked text or the selection, and returns where
     /// the new text is.
     fn replace(&mut self, range: Option<Range<usize>>, text: &str) -> Range<usize> {
@@ -45,12 +33,6 @@ impl Document {
     }
 }
 
-pub(super) struct Field(pub(super) Rc<RefCell<Document>>);
-
-/// The one line the field draws; the line above is the document's start and
-/// the line below its end.
-const LINE_TOP: f32 = 100.0;
-
 impl Render for Field {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
         div()
@@ -65,11 +47,10 @@ impl EntityInputHandler for Field {
         _: &mut Window,
         _: &mut Context<Self>,
     ) -> Option<String> {
-        let document = self.0.borrow();
-        let len = document.text.len();
+        let len = self.text.len();
         let range = range.start.min(len)..range.end.min(len);
         *adjusted = Some(range.clone());
-        String::from_utf16(document.text.get(range)?).ok()
+        String::from_utf16(self.text.get(range)?).ok()
     }
     fn selected_text_range(
         &mut self,
@@ -78,7 +59,7 @@ impl EntityInputHandler for Field {
         _: &mut Context<Self>,
     ) -> Option<UTF16Selection> {
         Some(UTF16Selection {
-            range: self.0.borrow().selection.clone(),
+            range: self.selection.clone(),
             reversed: false,
         })
     }
@@ -88,16 +69,16 @@ impl EntityInputHandler for Field {
         _: &mut Window,
         _: &mut Context<Self>,
     ) {
-        self.0.borrow_mut().selection = range;
+        self.selection = range;
     }
     fn text_length_utf16(&mut self, _: &mut Window, _: &mut Context<Self>) -> Option<usize> {
-        Some(self.0.borrow().text.len())
+        Some(self.text.len())
     }
     fn marked_text_range(&self, _: &mut Window, _: &mut Context<Self>) -> Option<Range<usize>> {
-        self.0.borrow().marked.clone()
+        self.marked.clone()
     }
     fn unmark_text(&mut self, _: &mut Window, _: &mut Context<Self>) {
-        self.0.borrow_mut().marked = None;
+        self.marked = None;
     }
     fn replace_text_in_range(
         &mut self,
@@ -106,7 +87,7 @@ impl EntityInputHandler for Field {
         _: &mut Window,
         _: &mut Context<Self>,
     ) {
-        self.0.borrow_mut().replace(range, text);
+        self.replace(range, text);
         if !text.is_empty() {
             log::push(format!("text {text}"));
         }
@@ -119,9 +100,8 @@ impl EntityInputHandler for Field {
         _: &mut Window,
         _: &mut Context<Self>,
     ) {
-        let mut document = self.0.borrow_mut();
-        let marked = document.replace(range, text);
-        document.marked = Some(marked);
+        let marked = self.replace(range, text);
+        self.marked = Some(marked);
     }
     fn bounds_for_range(
         &mut self,
@@ -130,21 +110,14 @@ impl EntityInputHandler for Field {
         _: &mut Window,
         _: &mut Context<Self>,
     ) -> Option<Bounds<Pixels>> {
-        Some(Bounds::new(
-            point(px(0.0), px(LINE_TOP)),
-            size(px(1.0), px(10.0)),
-        ))
+        None
     }
     fn character_index_for_point(
         &mut self,
-        point: Point<Pixels>,
+        _: Point<Pixels>,
         _: &mut Window,
         _: &mut Context<Self>,
     ) -> Option<usize> {
-        Some(if point.y < px(LINE_TOP) {
-            0
-        } else {
-            self.0.borrow().text.len()
-        })
+        None
     }
 }

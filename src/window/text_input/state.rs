@@ -3,7 +3,6 @@
 //! about, and the hardware keys in flight.
 
 use std::cell::{Cell, RefCell};
-use std::ops::Range;
 
 use gpui::{Bounds, Pixels};
 use objc2::rc::{Retained, Weak};
@@ -111,8 +110,6 @@ pub(in crate::window) struct Ivars {
     pub(super) keys: RefCell<KeyState>,
     /// On a Mac, the presses that wait behind typed text (`key_queue`).
     pub(super) waiting: RefCell<KeyQueue>,
-    /// The selection `caret_keys` last extended, and the end it moved.
-    pub(super) extended: RefCell<Option<(Range<usize>, usize)>>,
     /// The system selection display on the drawing view, for the input mode
     /// indicator; `None` until the window attaches it.
     pub(super) selection_display: RefCell<Option<super::selection_display::SelectionDisplay>>,
@@ -144,7 +141,6 @@ impl Ivars {
             flush_scheduled: Cell::new(false),
             keys: RefCell::new(KeyState::default()),
             waiting: RefCell::new(KeyQueue::default()),
-            extended: RefCell::new(None),
             selection_display: RefCell::new(None),
             accessory: RefCell::new(None),
             accessory_reload: Cell::new(false),

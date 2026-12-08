@@ -90,7 +90,7 @@ impl GPUITextInputView {
         selector: Sel,
         sender: Option<&objc2::runtime::AnyObject>,
     ) {
-        // The command runs at once; a key typed before it goes first.
+        // The command runs at once; keys typed before it go first.
         self.run_waiting_keys();
         let captured = objc2::Message::retain(self);
         crate::native_operation::NativeOperation::edit(|operation| {

@@ -8,6 +8,7 @@ use gpui::{Keystroke, Modifiers, OperatingSystem, PlatformInput};
 thread_local! {
     static ENTRIES: RefCell<Option<Vec<String>>> = const { RefCell::new(None) };
     static HANDLES: Cell<bool> = const { Cell::new(true) };
+    static ON_DOWN: RefCell<Option<Box<dyn FnOnce()>>> = const { RefCell::new(None) };
 }
 
 /// Starts an empty log; GPUI takes every key when `handles`.
@@ -16,8 +17,14 @@ pub(super) fn start(handles: bool) {
     ENTRIES.replace(Some(Vec::new()));
 }
 
+/// Runs `action` inside GPUI's handling of the next key down.
+pub(super) fn on_down(action: impl FnOnce() + 'static) {
+    ON_DOWN.replace(Some(Box::new(action)));
+}
+
 /// Ends logging and returns the entries.
 pub(super) fn finish() -> Vec<String> {
+    ON_DOWN.take();
     ENTRIES.take().unwrap_or_default()
 }
 
@@ -49,6 +56,9 @@ pub(in crate::window::text_input) fn answer(live: bool, input: &PlatformInput) -
         PlatformInput::KeyDown(event) => {
             let kind = if event.is_held { "repeat" } else { "down" };
             push(format!("{kind} {}", name(&event.keystroke)));
+            if let Some(action) = ON_DOWN.take() {
+                action();
+            }
             Some(HANDLES.get())
         }
         PlatformInput::KeyUp(event) => {

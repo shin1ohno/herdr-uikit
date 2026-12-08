@@ -25,7 +25,6 @@
 
 mod accessibility;
 pub(super) mod actions;
-mod caret_keys;
 mod control_keys;
 mod editing;
 mod geometry;

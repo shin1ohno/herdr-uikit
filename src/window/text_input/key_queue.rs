@@ -7,9 +7,11 @@
 //! it from its own block on the same queue, which runs in the order the keys
 //! were typed.
 //!
-//! The entries hold no UIKit object: UIKit ignores a press handed back to it
-//! this late, so what it did with a key GPUI declines is done by the view
-//! (`caret_keys`, `control_keys`).
+//! UIKit ignores a press handed back to it this late. So only the chords that
+//! have a key command wait (`control_keys`): all UIKit does with one GPUI
+//! declines is perform that command, which the view can do itself. Any other
+//! press, a menu shortcut and an Edit command run at once and make the waiting
+//! keys run first. Text that is still on its way then arrives after them all.
 
 use std::collections::VecDeque;
 
@@ -99,7 +101,8 @@ impl GPUITextInputView {
         });
     }
 
-    /// Runs every waiting phase now, for a key that cannot wait itself.
+    /// Runs every waiting phase now, ahead of a key that cannot wait itself.
+    /// The caller is about to send GPUI that key, so GPUI can take one.
     pub(super) fn run_waiting_keys(&self) {
         self.run_waiting_keys_to(u64::MAX);
     }

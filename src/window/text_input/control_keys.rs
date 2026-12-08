@@ -19,8 +19,8 @@
 //! does not dispatch a second time for a press that went to UIKit.
 //!
 //! While this view is first responder the press waits its turn behind typed
-//! text (`key_queue`). UIKit then never sees it, and the view does what the
-//! command would have done for a press GPUI declines ([`returns_as_key`]).
+//! text (`key_queue`). UIKit then never sees it, and for a press GPUI declines
+//! the view does what the command would have done.
 //!
 //! AppKit (macOS 27.3) looks for a key command only when the input method did
 //! not take the key, so return still confirms a composition there. When the
@@ -36,7 +36,7 @@
 
 #![allow(unsafe_code, reason = "creates UIKeyCommands through objc2")]
 
-use gpui::Keystroke;
+use gpui::{Keystroke, Modifiers};
 use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, Sel};
 use objc2::{MainThreadMarker, sel};
@@ -96,18 +96,26 @@ pub(super) fn command_keystroke(input: &str, flags: UIKeyModifierFlags) -> Optio
     keymap::control_keystroke(&control_character(input)?.to_string())
 }
 
-/// Whether UIKit hands a declined press of `key` back to the view as a key:
-/// one of the commands below, or a control character typed as text.
-pub(super) fn returns_as_key(key: &Keystroke) -> bool {
-    let Keystroke { modifiers, key, .. } = key;
-    if modifiers.platform {
+/// Whether one of the key commands below stands for `key`.
+pub(super) fn has_command(key: &Keystroke) -> bool {
+    let Modifiers {
+        control,
+        alt,
+        shift,
+        platform,
+        function,
+    } = key.modifiers;
+    if platform || function {
         return false;
     }
-    let mut chars = key.chars();
-    match (chars.next(), chars.next()) {
-        (Some(letter), None) => modifiers.control && LETTERS.contains(&letter),
-        _ => matches!(key.as_str(), "enter" | "tab" | "escape"),
+    if key.key == "enter" {
+        return if control { !alt } else { alt || shift };
     }
+    let mut chars = key.key.chars();
+    let (Some(letter), None) = (chars.next(), chars.next()) else {
+        return false;
+    };
+    control && !alt && !shift && LETTERS.contains(&letter)
 }
 
 /// The key commands for [`LETTERS`] with control, then for return with
@@ -159,6 +167,7 @@ impl GPUITextInputView {
                 command_keystroke(&input, command.modifierFlags())
             });
         if let Some(keystroke) = keystroke {
+            self.run_waiting_keys();
             self.insert_key(keystroke);
         }
     }

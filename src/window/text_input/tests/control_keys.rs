@@ -16,7 +16,7 @@ use objc2_ui_kit::UIKeyModifierFlags;
 use super::*;
 use crate::key_routing::uikit_first;
 use crate::window::text_input::control_keys::{
-    LETTERS, action, command_keystroke, control_character, key_commands, on_mac,
+    LETTERS, action, command_keystroke, control_character, has_command, key_commands, on_mac,
 };
 
 /// What the initializer found, `None` until it ran on the main thread.
@@ -185,5 +185,46 @@ fn return_with_shift_or_option_is_uikits_first_only_while_composing() {
         // types no printable text.
         assert!(!uikit_first(&key, || false, || true), "{flags:?}");
         assert!(uikit_first(&key, || true, || false), "{flags:?}");
+    }
+}
+
+/// Only these chords wait behind typed text, so the list must be the one
+/// `key_commands` gives UIKit.
+#[test]
+fn only_the_chords_of_the_key_commands_have_a_command() {
+    let control = UIKeyModifierFlags::Control;
+    let shift = UIKeyModifierFlags::Shift;
+    let option = UIKeyModifierFlags::Alternate;
+    let returns = [control, control | shift, shift, option, option | shift];
+    let chords = LETTERS
+        .iter()
+        .map(|letter| (letter.to_string(), control))
+        .chain(returns.map(|flags| ("\r".to_owned(), flags)));
+    for (input, flags) in chords {
+        let keystroke = command_keystroke(&input, flags);
+        assert!(
+            keystroke.as_ref().is_some_and(has_command),
+            "{input:?} {flags:?}"
+        );
+    }
+    for source in [
+        "enter",
+        "cmd-enter",
+        "ctrl-alt-enter",
+        "cmd-shift-enter",
+        "a",
+        "ctrl-c",
+        "ctrl-shift-a",
+        "ctrl-alt-a",
+        "cmd-a",
+        "ctrl-space",
+        "ctrl-shift-space",
+        "left",
+        "shift-tab",
+        "alt-backspace",
+    ] {
+        let keystroke = Keystroke::parse_with_os(source, gpui::OperatingSystem::Ios)
+            .unwrap_or_else(|error| panic!("{source}: {error}"));
+        assert!(!has_command(&keystroke), "{source}");
     }
 }

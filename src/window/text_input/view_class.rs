@@ -634,7 +634,7 @@ impl GPUITextInputView {
 
     /// The logical direction (towards the start or end of the text) of a
     /// visual one UIKit asks about, under the app's layout direction.
-    pub(super) fn logical(&self, direction: UITextLayoutDirection) -> UITextLayoutDirection {
+    fn logical(&self, direction: UITextLayoutDirection) -> UITextLayoutDirection {
         layout_direction::current(self.mtm()).logical(direction)
     }
 

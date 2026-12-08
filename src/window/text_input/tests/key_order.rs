@@ -10,12 +10,11 @@
     reason = "test UIPress and UIKey subclasses, and a Mach-O initializer on the main thread"
 )]
 
-mod caret;
 mod field;
 pub(in crate::window::text_input) mod log;
 mod native;
 
-use std::{cell::RefCell, ops::Range, rc::Rc, sync::Mutex};
+use std::sync::Mutex;
 
 use gpui::{Bounds, ElementInputHandler, Keystroke, PlatformInputHandler, TestAppContext};
 use objc2::{DefinedClass, MainThreadMarker, rc::Retained};
@@ -24,7 +23,7 @@ use objc2_ui_kit::{UIKeyModifierFlags, UIKeyboardHIDUsage, UITextInput};
 
 use super::super::{TextInputView, view_class::GPUITextInputView};
 use crate::{menu::Shortcut, window::input_target::InputTarget};
-use field::{Document, Field};
+use field::Field;
 use native::{Mac, Phase, press, run_main_queue, type_text};
 
 const NONE: UIKeyModifierFlags = UIKeyModifierFlags::empty();
@@ -38,7 +37,6 @@ const ENTER: UIKeyboardHIDUsage = UIKeyboardHIDUsage::KeyboardReturnOrEnter;
 /// One text input view over an editable document.
 struct Rig {
     input: TextInputView,
-    document: Rc<RefCell<Document>>,
 }
 
 impl Rig {
@@ -82,18 +80,11 @@ fn characters(usage: UIKeyboardHIDUsage) -> &'static str {
     }
 }
 
-/// Runs `body` with a view over `text`, and returns what GPUI received. GPUI
-/// takes every key when `handles`.
-fn record(
-    mtm: MainThreadMarker,
-    text: &str,
-    selection: Range<usize>,
-    handles: bool,
-    body: impl FnOnce(&Rig),
-) -> Vec<String> {
-    let document = Rc::new(RefCell::new(Document::new(text, selection)));
+/// Runs `body` with a view over an empty document, and returns what GPUI
+/// received. GPUI takes every key when `handles`.
+fn record(mtm: MainThreadMarker, handles: bool, body: impl FnOnce(&Rig)) -> Vec<String> {
     let mut app = TestAppContext::single();
-    let (entity, cx) = app.add_window_view(|_, _| Field(document.clone()));
+    let (entity, cx) = app.add_window_view(|_, _| Field::default());
     let handler = cx.update(|window, cx| {
         PlatformInputHandler::new(
             window.to_async(cx),
@@ -102,7 +93,6 @@ fn record(
     });
     let rig = Rig {
         input: TextInputView::new(mtm, InputTarget::with_test_handler(handler)),
-        document,
     };
     log::start(handles);
     body(&rig);
@@ -111,10 +101,10 @@ fn record(
     log::finish()
 }
 
-/// `record` on a Mac over an empty document, without modifier changes.
+/// `record` on a Mac, without modifier changes.
 fn keys_on_mac(mtm: MainThreadMarker, handles: bool, body: impl FnOnce(&Rig)) -> Vec<String> {
     let _mac = Mac::new(mtm);
-    let mut entries = record(mtm, "", 0..0, handles, |rig| {
+    let mut entries = record(mtm, handles, |rig| {
         body(rig);
         run_main_queue();
     });
@@ -128,24 +118,6 @@ fn text_then_key(mtm: MainThreadMarker) {
         rig.tap(ENTER, SHIFT);
     });
     assert_eq!(entries, ["text a", "down shift-enter", "up shift-enter"]);
-    // An arrow and a Command chord have no key command, and wait as well.
-    let entries = keys_on_mac(mtm, true, |rig| {
-        type_text(&rig.view(), "a");
-        rig.tap(UIKeyboardHIDUsage::KeyboardLeftArrow, NONE);
-        type_text(&rig.view(), "b");
-        rig.tap(UIKeyboardHIDUsage::KeyboardJ, COMMAND);
-    });
-    assert_eq!(
-        entries,
-        [
-            "text a",
-            "down left",
-            "up left",
-            "text b",
-            "down cmd-j",
-            "up cmd-j"
-        ]
-    );
 }
 
 fn key_then_text(mtm: MainThreadMarker) {
@@ -216,26 +188,62 @@ fn a_modified_return_confirms_an_open_composition(mtm: MainThreadMarker) {
 }
 
 fn a_key_held_past_its_turn_repeats_and_a_released_one_does_not(mtm: MainThreadMarker) {
-    let left = UIKeyboardHIDUsage::KeyboardLeftArrow;
     let entries = keys_on_mac(mtm, true, |rig| {
-        rig.began(left, NONE);
+        rig.began(ENTER, SHIFT);
         assert!(!rig.repeating(), "a waiting key does not repeat");
         run_main_queue();
         assert!(rig.repeating(), "a held key repeats");
-        rig.ended(left, NONE);
+        rig.ended(ENTER, SHIFT);
         assert!(!rig.repeating(), "its release stops the repeat");
     });
-    assert_eq!(entries, ["down left", "up left"]);
+    assert_eq!(entries, ["down shift-enter", "up shift-enter"]);
     for phase in [Phase::Ended, Phase::Cancelled] {
         let entries = keys_on_mac(mtm, true, |rig| {
-            rig.began(left, NONE);
-            press(&rig.view(), phase, left, "", NONE);
+            rig.began(ENTER, SHIFT);
+            press(&rig.view(), phase, ENTER, "\r", SHIFT);
             run_main_queue();
             assert!(!rig.repeating(), "a key released before its turn");
             assert_eq!(rig.view().key_witness().presses, 0);
         });
-        assert_eq!(entries, ["down left", "up left"]);
+        assert_eq!(entries, ["down shift-enter", "up shift-enter"]);
     }
+}
+
+/// A press without a key command cannot wait. It runs the waiting keys first,
+/// and text still on its way arrives after both.
+fn another_press_runs_waiting_keys_first(mtm: MainThreadMarker) {
+    let left = UIKeyboardHIDUsage::KeyboardLeftArrow;
+    for (usage, flags, name) in [
+        (left, NONE, "left"),
+        (UIKeyboardHIDUsage::KeyboardJ, COMMAND, "cmd-j"),
+    ] {
+        let entries = keys_on_mac(mtm, true, |rig| {
+            type_text(&rig.view(), "a");
+            rig.tap(ENTER, SHIFT);
+            rig.began(usage, flags);
+            assert!(rig.repeating(), "{name} is handled at once");
+            rig.ended(usage, flags);
+        });
+        assert_eq!(
+            entries,
+            [
+                "down shift-enter".to_owned(),
+                "up shift-enter".to_owned(),
+                format!("down {name}"),
+                format!("up {name}"),
+                "text a".to_owned()
+            ]
+        );
+    }
+    // The waiting key ended this client, so the press that ran it is dropped.
+    let entries = keys_on_mac(mtm, true, |rig| {
+        rig.tap(ENTER, SHIFT);
+        let view = rig.view();
+        log::on_down(move || view.ivars().target.client.retire());
+        rig.began(left, NONE);
+        assert!(!rig.repeating());
+    });
+    assert_eq!(entries, ["down shift-enter"]);
 }
 
 fn a_press_is_dropped_when_its_client_goes_away(mtm: MainThreadMarker) {
@@ -249,7 +257,7 @@ fn a_press_is_dropped_when_its_client_goes_away(mtm: MainThreadMarker) {
     // Closing the window drops its text input view.
     let _mac = Mac::new(mtm);
     let mut view = None;
-    let entries = record(mtm, "", 0..0, true, |rig| {
+    let entries = record(mtm, true, |rig| {
         let closing = TextInputView::new(mtm, rig.view().ivars().target.clone());
         let closed = closing.current();
         press(&closed, Phase::Began, ENTER, "\r", CONTROL);
@@ -262,9 +270,8 @@ fn a_press_is_dropped_when_its_client_goes_away(mtm: MainThreadMarker) {
 }
 
 fn a_dialog_drops_waiting_presses_and_fences_held_keys(mtm: MainThreadMarker) {
-    let left = UIKeyboardHIDUsage::KeyboardLeftArrow;
     let entries = keys_on_mac(mtm, true, |rig| {
-        rig.tap(left, NONE);
+        rig.tap(UIKeyboardHIDUsage::KeyboardA, CONTROL);
         rig.began(ENTER, SHIFT);
         assert_eq!(
             rig.view().release_held_for_modal(),
@@ -281,7 +288,7 @@ fn a_dialog_drops_waiting_presses_and_fences_held_keys(mtm: MainThreadMarker) {
 fn modifiers_end_released_after_a_waiting_key(mtm: MainThreadMarker) {
     let shift = UIKeyboardHIDUsage::KeyboardLeftShift;
     let _mac = Mac::new(mtm);
-    let entries = record(mtm, "", 0..0, true, |rig| {
+    let entries = record(mtm, true, |rig| {
         type_text(&rig.view(), "a");
         rig.began(shift, SHIFT);
         rig.tap(ENTER, SHIFT);
@@ -306,8 +313,6 @@ fn a_declined_key_is_offered_once(mtm: MainThreadMarker) {
         (ENTER, SHIFT, "shift-enter"),
         (ENTER, CONTROL, "ctrl-enter"),
         (UIKeyboardHIDUsage::KeyboardA, CONTROL, "ctrl-a"),
-        (UIKeyboardHIDUsage::KeyboardJ, COMMAND, "cmd-j"),
-        (UIKeyboardHIDUsage::KeyboardUpArrow, NONE, "up"),
     ] {
         let entries = keys_on_mac(mtm, false, |rig| {
             type_text(&rig.view(), "a");
@@ -363,7 +368,7 @@ fn a_menu_shortcut_follows_a_waiting_key(mtm: MainThreadMarker) {
 fn an_ipad_handles_every_press_at_once(mtm: MainThreadMarker) {
     let left = UIKeyboardHIDUsage::KeyboardLeftArrow;
     let mut before_the_queue_ran = 0;
-    let entries = record(mtm, "", 0..0, true, |rig| {
+    let entries = record(mtm, true, |rig| {
         type_text(&rig.view(), "a");
         rig.tap(ENTER, SHIFT);
         rig.began(left, NONE);
@@ -425,10 +430,7 @@ main_thread_checks! {
     mac_offers_a_declined_key_once: a_declined_key_is_offered_once,
     mac_leaves_input_source_switching_to_uikit: input_source_switching_stays_with_uikit,
     mac_runs_waiting_keys_before_a_menu_shortcut: a_menu_shortcut_follows_a_waiting_key,
-    mac_moves_the_caret_for_a_declined_key: caret::declined_keys_move_the_caret,
-    mac_deletes_for_a_declined_key: caret::declined_keys_delete,
-    mac_extends_a_selection_from_its_moving_end: caret::shift_extends_from_the_moving_end,
-    mac_repeats_a_declined_caret_key_without_gpui: caret::a_held_declined_key_repeats_without_gpui,
+    mac_runs_waiting_keys_before_another_press: another_press_runs_waiting_keys_first,
     ipad_handles_every_press_at_once: an_ipad_handles_every_press_at_once,
 }
 
