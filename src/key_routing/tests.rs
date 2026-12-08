@@ -38,3 +38,32 @@ fn terminal_controls_and_app_shortcuts_keep_their_route() {
     assert!(uikit_first(&printable, || false, || true));
     assert!(!uikit_first(&printable, || false, || false));
 }
+
+#[test]
+fn only_typed_text_and_the_language_switch_cannot_wait() {
+    for source in [
+        "shift-enter",
+        "ctrl-enter",
+        "alt-enter",
+        "ctrl-a",
+        "cmd-j",
+        "left",
+        "alt-backspace",
+        "delete",
+        "ctrl-alt-space",
+    ] {
+        assert!(can_wait(&key(source)), "{source}");
+    }
+    for source in ["ctrl-space", "ctrl-shift-space"] {
+        assert!(!can_wait(&key(source)), "{source}");
+    }
+    let mut typed = key("n");
+    typed.key_char = Some("n".into());
+    assert!(!can_wait(&typed));
+    // A chord types nothing, and neither does a control character.
+    typed.modifiers.platform = true;
+    assert!(can_wait(&typed));
+    let mut enter = key("shift-enter");
+    enter.key_char = Some("\n".into());
+    assert!(can_wait(&enter));
+}

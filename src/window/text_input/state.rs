@@ -3,6 +3,7 @@
 //! about, and the hardware keys in flight.
 
 use std::cell::{Cell, RefCell};
+use std::ops::Range;
 
 use gpui::{Bounds, Pixels};
 use objc2::rc::{Retained, Weak};
@@ -11,6 +12,7 @@ use objc2_ui_kit::{UITextInputDelegate, UIView};
 
 use super::super::input_target::InputTarget;
 pub(super) use super::super::text_state::TextState;
+use super::key_queue::KeyQueue;
 use super::keys::KeyState;
 use super::traits::Traits;
 
@@ -107,6 +109,10 @@ pub(in crate::window) struct Ivars {
     /// A flush is queued on the run loop (see `TextInputView`).
     pub(super) flush_scheduled: Cell<bool>,
     pub(super) keys: RefCell<KeyState>,
+    /// On a Mac, the presses that wait behind typed text (`key_queue`).
+    pub(super) waiting: RefCell<KeyQueue>,
+    /// The selection `caret_keys` last extended, and the end it moved.
+    pub(super) extended: RefCell<Option<(Range<usize>, usize)>>,
     /// The system selection display on the drawing view, for the input mode
     /// indicator; `None` until the window attaches it.
     pub(super) selection_display: RefCell<Option<super::selection_display::SelectionDisplay>>,
@@ -137,6 +143,8 @@ impl Ivars {
             marked_text_style: RefCell::new(None),
             flush_scheduled: Cell::new(false),
             keys: RefCell::new(KeyState::default()),
+            waiting: RefCell::new(KeyQueue::default()),
+            extended: RefCell::new(None),
             selection_display: RefCell::new(None),
             accessory: RefCell::new(None),
             accessory_reload: Cell::new(false),

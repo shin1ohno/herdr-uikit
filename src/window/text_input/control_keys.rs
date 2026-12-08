@@ -18,10 +18,14 @@
 //! the key the way `insertText:` sends a control character, which `editing`
 //! does not dispatch a second time for a press that went to UIKit.
 //!
+//! While this view is first responder the press waits its turn behind typed
+//! text (`key_queue`). UIKit then never sees it, and the view does what the
+//! command would have done for a press GPUI declines ([`returns_as_key`]).
+//!
 //! AppKit (macOS 27.3) looks for a key command only when the input method did
 //! not take the key, so return still confirms a composition there. When the
-//! input method leaves return with shift or option alone, the press goes to
-//! UIKit first (`key_routing`) and the command confirms the composition.
+//! input method leaves return with shift or option alone, the press confirms
+//! the composition and GPUI gets no key (`key_routing`).
 //!
 //! The keypad's enter has no command: its input would be U+0003, which is
 //! control-C's too. `keymap` reads the U+2028 it types as control-return;
@@ -90,6 +94,20 @@ pub(super) fn command_keystroke(input: &str, flags: UIKeyModifierFlags) -> Optio
         });
     }
     keymap::control_keystroke(&control_character(input)?.to_string())
+}
+
+/// Whether UIKit hands a declined press of `key` back to the view as a key:
+/// one of the commands below, or a control character typed as text.
+pub(super) fn returns_as_key(key: &Keystroke) -> bool {
+    let Keystroke { modifiers, key, .. } = key;
+    if modifiers.platform {
+        return false;
+    }
+    let mut chars = key.chars();
+    match (chars.next(), chars.next()) {
+        (Some(letter), None) => modifiers.control && LETTERS.contains(&letter),
+        _ => matches!(key.as_str(), "enter" | "tab" | "escape"),
+    }
 }
 
 /// The key commands for [`LETTERS`] with control, then for return with

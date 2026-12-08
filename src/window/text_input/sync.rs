@@ -268,12 +268,13 @@ impl GPUITextInputView {
         }
     }
 
-    /// Stops pending flushes and key repeats, for a view whose window is
-    /// going away.
+    /// Stops pending flushes and key repeats and drops waiting presses, for a
+    /// view whose window is going away.
     pub(super) fn cancel_pending(&self) {
         self.cancel_performs(None);
         self.ivars().flush_scheduled.set(false);
         self.ivars().keys.borrow_mut().stop_repeat();
+        self.ivars().waiting.borrow_mut().take();
     }
 
     /// Whether the key repeat timer should keep firing.

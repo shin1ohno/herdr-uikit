@@ -7,6 +7,9 @@
 //! repeats keys GPUI kept, so those repeat on a timer here. While an IME is
 //! composing, keys go to UIKit first, as on macOS, so return and the arrows
 //! commit and navigate the composition instead of reaching key bindings.
+//!
+//! On a Mac a press would overtake text typed before it, so it waits its turn
+//! there and UIKit never gets it (`key_queue`).
 
 #![allow(
     unsafe_code,
@@ -22,6 +25,8 @@ use objc2_foundation::NSSet;
 use objc2_ui_kit::{UIKey, UIPress, UIPressesEvent};
 use smallvec::SmallVec;
 
+use super::control_keys;
+use super::key_queue::Waiting;
 use super::keymap::{self, HeldModifiers, KeyEvent};
 use super::view_class::GPUITextInputView;
 use crate::menu::{self, EventSource, Route, Shortcut, Trigger};
@@ -42,6 +47,8 @@ struct Press {
     /// The serial of the key event that delivered the press, 0 when none
     /// was being delivered.
     event: u64,
+    /// The press waited its turn, so UIKit saw neither it nor its release.
+    waited: bool,
 }
 
 #[derive(Debug)]
@@ -107,18 +114,37 @@ impl KeyState {
     }
 
     fn began(&mut self, usage: isize, route: Route, key: String, event: u64) {
-        self.presses.retain(|press| press.usage != usage);
-        self.presses.push(Press {
+        self.record(Press {
             usage,
             route,
             key,
             event,
+            waited: false,
         });
     }
 
-    fn ended(&mut self, usage: isize) -> Option<Route> {
-        let index = self.presses.iter().position(|press| press.usage == usage)?;
-        Some(self.presses.remove(index).route)
+    fn record(&mut self, press: Press) {
+        self.presses.retain(|held| held.usage != press.usage);
+        self.presses.push(press);
+    }
+
+    /// Whether UIKit gets the release of `usage`: it saw the press begin, or
+    /// may have, when the press began before this view was first responder.
+    fn release_is_uikits(&self, usage: isize) -> bool {
+        self.presses
+            .iter()
+            .find(|press| press.usage == usage)
+            .is_none_or(|press| press.route == Route::Forwarded && !press.waited)
+    }
+
+    fn repeats(&self, usage: isize) -> bool {
+        self.repeat
+            .as_ref()
+            .is_some_and(|repeat| repeat.usage == usage)
+    }
+
+    fn ended(&mut self, usage: isize) {
+        self.presses.retain(|press| press.usage != usage);
     }
 
     /// The modifier state to report, if it differs from the last report.
@@ -136,8 +162,8 @@ impl KeyState {
 }
 
 /// A press's key as owned strings, since `UIKey` hands out fresh `NSString`s.
-struct KeyFacts {
-    usage: isize,
+pub(super) struct KeyFacts {
+    pub(super) usage: isize,
     keystroke: Option<Keystroke>,
     modifier_bit: Option<u8>,
     capslock_key: bool,
@@ -188,7 +214,18 @@ impl GPUITextInputView {
                 dispatch_key_up(keystroke, |input| self.send(input));
             }
         }
-        presses.iter().map(|press| press.usage).collect()
+        let mut held: Vec<_> = presses.iter().map(|press| press.usage).collect();
+        // Waiting presses never reach GPUI. A key whose release waits is up
+        // already, so no release will end its fence.
+        let waiting = self.ivars().waiting.borrow_mut().take();
+        for entry in waiting {
+            match entry {
+                Waiting::Down { facts, .. } => held.push(facts.usage),
+                Waiting::Up { facts, .. } => held.retain(|usage| *usage != facts.usage),
+                Waiting::Modifier { facts, pressed } => self.modifier_changed(&facts, pressed),
+            }
+        }
+        held
     }
 
     /// The key state's witness for `hardware_held`.
@@ -208,7 +245,7 @@ impl GPUITextInputView {
             };
             let facts = KeyFacts::new(&key);
             if facts.is_modifier() {
-                self.modifier_changed(&facts, true);
+                self.modifier_in_turn(facts, true);
                 // UIKit tracks modifiers for its own shortcuts and the
                 // command-key overlay.
                 self.forward(&press, event, Phase::Began);
@@ -219,8 +256,25 @@ impl GPUITextInputView {
             if self.ivars().target.modal_fences(facts.usage, false) {
                 continue;
             }
+            if self.must_wait(&facts) {
+                self.wait_in_line(Waiting::Down {
+                    facts,
+                    event: event_serial(),
+                });
+                continue;
+            }
+            let switches_input = facts
+                .keystroke
+                .as_ref()
+                .is_some_and(crate::key_routing::is_input_source_switch);
+            if !switches_input {
+                self.run_waiting_keys();
+            }
             self.ivars().keys.borrow_mut().menu_press = None;
-            self.sync_flags(facts.flags);
+            // Waiting keys bring their own modifiers.
+            if !self.keys_wait() {
+                self.sync_flags(facts.flags);
+            }
             let Some(keystroke) = facts.keystroke else {
                 self.forward(&press, event, Phase::Began);
                 continue;
@@ -235,30 +289,13 @@ impl GPUITextInputView {
             ) {
                 self.ivars().target.recover_text_responder();
             }
-            if keystroke.key == "escape" {
-                self.trace_escape("native-press");
-            }
-            let route = if self.uikit_first(&keystroke) {
-                Route::Forwarded
-            } else if self.key_down(keystroke.clone(), false) {
-                Route::Gpui
-            } else {
-                Route::Forwarded
-            };
-            if keystroke.key == "escape" {
-                self.trace_escape(match route {
-                    Route::Gpui => "press-handled-by-gpui",
-                    Route::Forwarded => "press-forwarded-to-uikit",
-                });
-            }
-            let serial = match application::event_source() {
-                EventSource::Keys { serial, .. } => serial,
-                EventSource::Unknown | EventSource::Other => 0,
-            };
-            self.ivars()
-                .keys
-                .borrow_mut()
-                .began(facts.usage, route, keystroke.key.clone(), serial);
+            let route = self.route_press(&keystroke);
+            self.ivars().keys.borrow_mut().began(
+                facts.usage,
+                route,
+                keystroke.key.clone(),
+                event_serial(),
+            );
             match route {
                 Route::Gpui => self.start_repeat(facts.usage, keystroke),
                 Route::Forwarded => {
@@ -267,6 +304,105 @@ impl GPUITextInputView {
                 }
             }
         }
+    }
+
+    /// Offers a press to GPUI, unless it is UIKit's first.
+    fn route_press(&self, keystroke: &Keystroke) -> Route {
+        if keystroke.key == "escape" {
+            self.trace_escape("native-press");
+        }
+        let route = if self.uikit_first(keystroke) {
+            Route::Forwarded
+        } else if self.key_down(keystroke.clone(), false) {
+            Route::Gpui
+        } else {
+            Route::Forwarded
+        };
+        if keystroke.key == "escape" {
+            self.trace_escape(match route {
+                Route::Gpui => "press-handled-by-gpui",
+                Route::Forwarded => "press-forwarded-to-uikit",
+            });
+        }
+        route
+    }
+
+    /// Whether text typed earlier may still be on its way to this view, or
+    /// another press waits for such text.
+    fn must_wait(&self, facts: &KeyFacts) -> bool {
+        control_keys::on_mac()
+            && (self.isFirstResponder() || self.keys_wait())
+            && facts
+                .keystroke
+                .as_ref()
+                .is_some_and(crate::key_routing::can_wait)
+    }
+
+    /// A modifier change waits only behind a press: the press adopts the
+    /// modifiers it was typed with, which would undo a later change.
+    fn modifier_in_turn(&self, facts: KeyFacts, pressed: bool) {
+        if self.keys_wait() {
+            self.wait_in_line(Waiting::Modifier { facts, pressed });
+        } else {
+            self.modifier_changed(&facts, pressed);
+        }
+    }
+
+    /// A phase whose turn has come.
+    pub(super) fn run_waiting_key(&self, entry: Waiting) {
+        if !self.ivars().target.client.live() {
+            return;
+        }
+        match entry {
+            Waiting::Down { facts, event } => self.waited_press(facts, event),
+            Waiting::Up { facts, cancelled } => self.release(facts, cancelled),
+            Waiting::Modifier { facts, pressed } => self.modifier_changed(&facts, pressed),
+        }
+    }
+
+    /// `presses_began` for a press that waited, with the composition as it is
+    /// by now. What UIKit would do with a declined press is done here.
+    fn waited_press(&self, facts: KeyFacts, event: u64) {
+        let usage = facts.usage;
+        if self.ivars().target.modal_fences(usage, false) {
+            return;
+        }
+        let Some(keystroke) = facts.keystroke else {
+            return;
+        };
+        self.ivars().keys.borrow_mut().menu_press = None;
+        self.sync_flags(facts.flags);
+        let released = self.ivars().waiting.borrow().releases(usage);
+        let route = self.route_press(&keystroke);
+        if released && !self.ivars().waiting.borrow().releases(usage) {
+            // The key opened a dialog or ended this client, and its release
+            // was dropped with the other waiting keys.
+            self.stop_repeat();
+            return;
+        }
+        self.ivars().keys.borrow_mut().record(Press {
+            usage,
+            route,
+            key: keystroke.key.clone(),
+            event,
+            waited: true,
+        });
+        let repeats = route == Route::Gpui || self.declined(&keystroke);
+        if repeats && !released {
+            self.start_repeat(usage, keystroke);
+        } else {
+            self.stop_repeat();
+        }
+    }
+
+    /// UIKit's part for a press that waited. Returns whether UIKit would
+    /// repeat it while held.
+    fn declined(&self, keystroke: &Keystroke) -> bool {
+        if control_keys::returns_as_key(keystroke) {
+            self.insert_key(keystroke.clone());
+            return false;
+        }
+        !self.composing() && self.caret_key(keystroke)
     }
 
     /// `pressesEnded:` and `pressesCancelled:`: GPUI hears every release,
@@ -293,7 +429,7 @@ impl GPUITextInputView {
             };
             let facts = KeyFacts::new(&key);
             if facts.is_modifier() {
-                self.modifier_changed(&facts, false);
+                self.modifier_in_turn(facts, false);
                 self.forward(&press, event, phase);
                 continue;
             }
@@ -301,32 +437,45 @@ impl GPUITextInputView {
             if self.ivars().target.modal_fences(facts.usage, true) {
                 continue;
             }
-            let route = {
-                let mut keys = self.ivars().keys.borrow_mut();
-                keys.menu_press = None;
-                keys.ended(facts.usage)
-            };
-            let repeating = self
-                .ivars()
-                .keys
-                .borrow()
-                .repeat
-                .as_ref()
-                .is_some_and(|repeat| repeat.usage == facts.usage);
-            if repeating || cancelled {
-                self.stop_repeat();
+            let uikits = !self.ivars().waiting.borrow().begins(facts.usage)
+                && self.ivars().keys.borrow().release_is_uikits(facts.usage);
+            if self.keys_wait() {
+                // The key is up, even if GPUI hears of it later.
+                if self.ivars().keys.borrow().repeats(facts.usage) {
+                    self.stop_repeat();
+                }
+                self.wait_in_line(Waiting::Up { facts, cancelled });
+            } else {
+                self.release(facts, cancelled);
             }
-            if let Some(keystroke) = facts.keystroke
-                && !crate::key_routing::is_input_source_switch(&keystroke)
-            {
-                dispatch_key_up(keystroke, |input| self.send(input));
-            }
-            // A press that began before this view was first responder has no
-            // route; UIKit is the one that may have seen it.
-            if route != Some(Route::Gpui) {
+            if uikits {
                 self.forward(&press, event, phase);
             }
         }
+    }
+
+    /// GPUI's share of a release.
+    fn release(&self, facts: KeyFacts, cancelled: bool) {
+        let repeating = {
+            let mut keys = self.ivars().keys.borrow_mut();
+            keys.menu_press = None;
+            keys.ended(facts.usage);
+            keys.repeats(facts.usage)
+        };
+        if repeating || cancelled {
+            self.stop_repeat();
+        }
+        if let Some(keystroke) = facts.keystroke
+            && !crate::key_routing::is_input_source_switch(&keystroke)
+        {
+            dispatch_key_up(keystroke, |input| self.send(input));
+        }
+    }
+
+    fn composing(&self) -> bool {
+        self.with_handler(|handler| handler.marked_text_range())
+            .flatten()
+            .is_some()
     }
 
     /// While an IME composes, or when the focused element wants printable
@@ -335,11 +484,7 @@ impl GPUITextInputView {
     fn uikit_first(&self, keystroke: &Keystroke) -> bool {
         crate::key_routing::uikit_first(
             keystroke,
-            || {
-                self.with_handler(|handler| handler.marked_text_range())
-                    .flatten()
-                    .is_some()
-            },
+            || self.composing(),
             || {
                 self.textInputMode()
                     .and_then(|mode| mode.primaryLanguage())
@@ -369,6 +514,8 @@ impl GPUITextInputView {
         if !self.ivars().target.client.live() {
             return false;
         }
+        // The command runs at once; a key typed before it goes first.
+        self.run_waiting_keys();
         let source = application::event_source();
         let keystroke = &shortcut.keystroke;
         if keystroke.key == "escape" {
@@ -487,19 +634,24 @@ impl GPUITextInputView {
         }
     }
 
-    /// Repeats the held key once; false when no key repeats.
+    /// Repeats the held key once; false when no key repeats. A key GPUI
+    /// declined repeats only what UIKit would do with it.
     pub(super) fn repeat_once(&self) -> bool {
-        let keystroke = self
-            .ivars()
-            .keys
-            .borrow()
-            .repeat
-            .as_ref()
-            .map(|repeat| repeat.keystroke.clone());
-        let Some(keystroke) = keystroke else {
-            return false;
+        let (keystroke, declined) = {
+            let keys = self.ivars().keys.borrow();
+            let Some(repeat) = keys.repeat.as_ref() else {
+                return false;
+            };
+            (
+                repeat.keystroke.clone(),
+                keys.is_forwarded(&repeat.keystroke.key),
+            )
         };
-        self.key_down(keystroke, true);
+        if declined {
+            self.declined(&keystroke);
+        } else {
+            self.key_down(keystroke, true);
+        }
         true
     }
 
@@ -516,6 +668,14 @@ impl GPUITextInputView {
                 }
             }
         };
+    }
+}
+
+/// The serial of the key event being delivered, 0 when none is.
+fn event_serial() -> u64 {
+    match application::event_source() {
+        EventSource::Keys { serial, .. } => serial,
+        EventSource::Unknown | EventSource::Other => 0,
     }
 }
 
