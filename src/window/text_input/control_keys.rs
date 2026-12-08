@@ -40,7 +40,7 @@ use gpui::{Keystroke, Modifiers};
 use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, Sel};
 use objc2::{MainThreadMarker, sel};
-use objc2_foundation::{NSArray, NSProcessInfo, NSString};
+use objc2_foundation::{NSArray, NSString};
 use objc2_ui_kit::{UIKeyCommand, UIKeyModifierFlags, UIKeyboardHIDUsage};
 
 use super::keymap::{self, KeyEvent};
@@ -66,7 +66,7 @@ pub(super) fn action() -> Sel {
 /// Whether this is an iPad app running on a Mac, where AppKit's key
 /// bindings apply.
 pub(super) fn on_mac() -> bool {
-    NSProcessInfo::processInfo().isiOSAppOnMac()
+    crate::ios_app_on_mac()
 }
 
 /// The control character for a key command's input, a lowercase letter.

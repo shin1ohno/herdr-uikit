@@ -288,6 +288,19 @@ inline field's label, kept in GPUI pixels as reported because they must follow
 a change. `src/window/convert.rs` converts where a value passes to or from GPUI,
 with the arithmetic in `src/window/content_scale.rs`.
 
+## Window geometry
+
+```rust
+herdr_uikit::window_geometry(window); // -> Option<WindowGeometry>: read now
+herdr_uikit::ios_app_on_mac();        // -> bool: the iPad app on a Mac
+```
+
+`window_geometry` reads the scene's, the window's and the drawing view's sizes,
+the window transform's scale and the scene's screen from UIKit at the call, in
+points, and sets nothing. `None` off the main thread and for a window in no live
+scene. The conversion lives in `src/window/geometry.rs`, tested on the host in
+`tests/window_geometry.rs`.
+
 ## Building
 
 Requires macOS with Xcode and the iOS simulator runtime. `rust-toolchain.toml`

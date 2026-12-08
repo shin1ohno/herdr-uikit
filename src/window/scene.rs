@@ -21,11 +21,13 @@ use objc2::{MainThreadMarker, Message, rc::Retained};
 use objc2_core_foundation::{CGAffineTransform, CGPoint, CGRect, CGSize};
 use objc2_foundation::NSError;
 use objc2_ui_kit::{
-    UIApplication, UICoordinateSpace, UISceneSessionActivationRequest, UIView, UIWindowScene,
+    UIApplication, UICoordinateSpace, UISceneSessionActivationRequest, UIScreen, UIView,
+    UIWindowScene,
 };
 
 use super::{
     content_scale::ContentScale,
+    geometry::{Reading, WindowGeometry},
     input_diagnostics,
     lifecycle::diagnose,
     requests::{Answer, RequestId, Requests},
@@ -354,6 +356,48 @@ pub(crate) fn window_content_scale(
     let window = menu_window(handle)?;
     let state = window.state.borrow();
     (!state.closed).then_some(state.content_scale)
+}
+
+/// What UIKit reports for `handle`'s window now (`crate::window_geometry`);
+/// `None` for a window not found, closed or in no scene. Reads only.
+pub(crate) fn window_geometry(
+    handle: AnyWindowHandle,
+    mtm: MainThreadMarker,
+) -> Option<WindowGeometry> {
+    let window = menu_window(handle)?;
+    let (ui_window, scene) = {
+        let state = window.state.borrow();
+        if state.closed {
+            return None;
+        }
+        (state.ui_window.clone()?, state.scene.clone()?)
+    };
+    let screen = scene.screen();
+    let transform = ui_window.transform();
+    Some(
+        Reading {
+            scene: size(scene.effectiveGeometry().coordinateSpace(mtm).bounds()),
+            window: size(ui_window.bounds()),
+            window_transform: [transform.a, transform.b, transform.c, transform.d],
+            view: size(window.view.bounds()),
+            screen: size(screen.bounds()),
+            screen_scale: screen.scale(),
+            external_screen: !ptr::eq(&*screen, &*main_screen(mtm)),
+        }
+        .geometry(),
+    )
+}
+
+#[allow(
+    deprecated,
+    reason = "UIKit names the device's own screen only through `mainScreen`"
+)]
+fn main_screen(mtm: MainThreadMarker) -> Retained<UIScreen> {
+    UIScreen::mainScreen(mtm)
+}
+
+fn size(rect: CGRect) -> (f64, f64) {
+    (rect.size.width, rect.size.height)
 }
 
 /// Whether a window in a connected scene fills its screen, so its status bar
