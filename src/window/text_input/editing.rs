@@ -163,13 +163,12 @@ impl GPUITextInputView {
     /// Sends a key press and release with no physical key behind it, and
     /// returns whether GPUI handled the press.
     pub(super) fn tap_key(&self, keystroke: Keystroke) -> bool {
-        let target = &self.ivars().target;
-        let handled = target.dispatch(PlatformInput::KeyDown(KeyDownEvent {
+        let handled = self.send(PlatformInput::KeyDown(KeyDownEvent {
             keystroke: keystroke.clone(),
             is_held: false,
             prefer_character_input: false,
         }));
-        target.dispatch(PlatformInput::KeyUp(KeyUpEvent { keystroke }));
+        self.send(PlatformInput::KeyUp(KeyUpEvent { keystroke }));
         handled
     }
 }

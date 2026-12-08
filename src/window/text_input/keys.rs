@@ -185,7 +185,7 @@ impl GPUITextInputView {
                     key: press.key.clone(),
                     ..Keystroke::default()
                 };
-                dispatch_key_up(keystroke, |input| self.ivars().target.dispatch(input));
+                dispatch_key_up(keystroke, |input| self.send(input));
             }
         }
         presses.iter().map(|press| press.usage).collect()
@@ -319,7 +319,7 @@ impl GPUITextInputView {
             if let Some(keystroke) = facts.keystroke
                 && !crate::key_routing::is_input_source_switch(&keystroke)
             {
-                dispatch_key_up(keystroke, |input| self.ivars().target.dispatch(input));
+                dispatch_key_up(keystroke, |input| self.send(input));
             }
             // A press that began before this view was first responder has no
             // route; UIKit is the one that may have seen it.
@@ -395,13 +395,23 @@ impl GPUITextInputView {
         }
     }
 
+    /// Sends `input` to GPUI and returns whether GPUI handled it.
+    pub(super) fn send(&self, input: PlatformInput) -> bool {
+        // A test's target has no window to dispatch to.
+        #[cfg(all(test, feature = "test-support"))]
+        if let Some(handled) =
+            super::tests::key_order::log::answer(self.ivars().target.client.live(), &input)
+        {
+            return handled;
+        }
+        self.ivars().target.dispatch(input)
+    }
+
     fn key_down(&self, keystroke: Keystroke, is_held: bool) -> bool {
         if keystroke.key == "escape" {
             self.trace_escape("gpui-keydown-dispatch");
         }
-        dispatch_key_down(keystroke, is_held, |input| {
-            self.ivars().target.dispatch(input)
-        })
+        dispatch_key_down(keystroke, is_held, |input| self.send(input))
     }
 
     /// Opt-in routing evidence for a single known control, never text or
@@ -431,9 +441,7 @@ impl GPUITextInputView {
             keys.modifiers_change()
         };
         if let Some(change) = change {
-            self.ivars()
-                .target
-                .dispatch(PlatformInput::ModifiersChanged(change));
+            self.send(PlatformInput::ModifiersChanged(change));
         }
     }
 
@@ -447,9 +455,7 @@ impl GPUITextInputView {
             keys.modifiers_change()
         };
         if let Some(change) = change {
-            self.ivars()
-                .target
-                .dispatch(PlatformInput::ModifiersChanged(change));
+            self.send(PlatformInput::ModifiersChanged(change));
         }
     }
 
@@ -470,6 +476,19 @@ impl GPUITextInputView {
         if !self.ivars().target.client.live() {
             return;
         }
+        // A release can be lost when focus leaves mid-press; stop rather
+        // than repeat into a view that no longer has the keyboard.
+        if !self.can_receive_keys() {
+            self.ivars().keys.borrow_mut().stop_repeat();
+            return;
+        }
+        if self.repeat_once() {
+            self.perform_after(sel!(herdrRepeatKey:), REPEAT_INTERVAL);
+        }
+    }
+
+    /// Repeats the held key once; false when no key repeats.
+    pub(super) fn repeat_once(&self) -> bool {
         let keystroke = self
             .ivars()
             .keys
@@ -478,16 +497,10 @@ impl GPUITextInputView {
             .as_ref()
             .map(|repeat| repeat.keystroke.clone());
         let Some(keystroke) = keystroke else {
-            return;
+            return false;
         };
-        // A release can be lost when focus leaves mid-press; stop rather
-        // than repeat into a view that no longer has the keyboard.
-        if !self.can_receive_keys() {
-            self.ivars().keys.borrow_mut().stop_repeat();
-            return;
-        }
         self.key_down(keystroke, true);
-        self.perform_after(sel!(herdrRepeatKey:), REPEAT_INTERVAL);
+        true
     }
 
     fn forward(&self, press: &Retained<UIPress>, event: Option<&UIPressesEvent>, phase: Phase) {
