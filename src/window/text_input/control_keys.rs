@@ -1,4 +1,4 @@
-//! Control-letter keys on a Mac, where AppKit would take them first.
+//! Control keys on a Mac, where AppKit would take them first.
 //!
 //! An iPad app running on a Mac ("Designed for iPad") gets its hardware keys
 //! through AppKit while this view is the text input client. AppKit looks a
@@ -6,26 +6,32 @@
 //! before UIKit sees it, so a control letter bound there, such as control-A
 //! (`moveToBeginningOfParagraph:`), was consumed as a text command and never
 //! reached `pressesBegan:withEvent:`: terminal programs and the consumer's
-//! key handling (a Herdr prefix) never got it. On the Mac (macOS 26.7) a
+//! key handling (a Herdr prefix) never got it. Control-return is bound to
+//! `insertLineBreak:`, which typed U+2028 instead. On the Mac (macOS 26.7) a
 //! `UIKeyCommand` for the chord whose `wantsPriorityOverSystemBehavior` is
 //! set makes UIKit deliver the key as a press again, so it takes the same
 //! route through `keys` as on an iPad: GPUI gets it first, and a press GPUI
 //! handles never performs the command. Only when GPUI declines the press does
 //! UIKit perform the command; [`GPUITextInputView::control_key`] then sends
-//! the control character the way `insertText:` does, which `editing` does
-//! not dispatch a second time for a press that went to UIKit.
+//! the key the way `insertText:` sends a control character, which `editing`
+//! does not dispatch a second time for a press that went to UIKit.
+//!
+//! The keypad's enter has no command: its input would be U+0003, which is
+//! control-C's too. `keymap` reads the U+2028 it types as control-return.
 //!
 //! On an iPad the view lists no key commands, so nothing changes there:
 //! these keys already arrive as presses.
 
 #![allow(unsafe_code, reason = "creates UIKeyCommands through objc2")]
 
+use gpui::Keystroke;
 use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, Sel};
 use objc2::{MainThreadMarker, sel};
 use objc2_foundation::{NSArray, NSProcessInfo, NSString};
-use objc2_ui_kit::{UIKeyCommand, UIKeyModifierFlags};
+use objc2_ui_kit::{UIKeyCommand, UIKeyModifierFlags, UIKeyboardHIDUsage};
 
+use super::keymap::{self, KeyEvent};
 use super::view_class::GPUITextInputView;
 
 /// The letters AppKit's standard key bindings take with only control held
@@ -37,7 +43,10 @@ pub(super) const LETTERS: [char; 14] = [
     'a', 'b', 'd', 'e', 'f', 'h', 'k', 'l', 'n', 'o', 'p', 't', 'v', 'y',
 ];
 
-/// The action of the control-letter key commands.
+/// The return key as a key command's input.
+const RETURN: &str = "\r";
+
+/// The action of the control-key commands.
 pub(super) fn action() -> Sel {
     sel!(herdrControlKey:)
 }
@@ -60,7 +69,23 @@ pub(super) fn control_character(input: &str) -> Option<char> {
     char::from_u32(u32::from(letter) - u32::from('a') + 1)
 }
 
-/// The key commands for [`LETTERS`] with control, or none off a Mac.
+/// The key a key command stands for. Return is built as its press would be,
+/// with the command's modifiers: as a control character it is plain enter,
+/// which would submit the line.
+pub(super) fn command_keystroke(input: &str, flags: UIKeyModifierFlags) -> Option<Keystroke> {
+    if input == RETURN {
+        return keymap::keystroke(&KeyEvent {
+            usage: UIKeyboardHIDUsage::KeyboardReturnOrEnter,
+            characters: input,
+            unmodified: input,
+            flags,
+        });
+    }
+    keymap::control_keystroke(&control_character(input)?.to_string())
+}
+
+/// The key commands for [`LETTERS`] with control, then for return with
+/// control and with control-shift, or none off a Mac.
 pub(super) fn key_commands(
     mac: bool,
     mtm: MainThreadMarker,
@@ -68,15 +93,21 @@ pub(super) fn key_commands(
     if !mac {
         return None;
     }
+    let control = UIKeyModifierFlags::Control;
     let commands: Vec<_> = LETTERS
         .iter()
-        .map(|letter| {
+        .map(|letter| (letter.to_string(), control))
+        .chain([
+            (RETURN.to_owned(), control),
+            (RETURN.to_owned(), control | UIKeyModifierFlags::Shift),
+        ])
+        .map(|(input, flags)| {
             // SAFETY: the action takes the sender and returns nothing, as
             // the text input view's `herdrControlKey:` does.
             let command = unsafe {
                 UIKeyCommand::keyCommandWithInput_modifierFlags_action(
-                    &NSString::from_str(&letter.to_string()),
-                    UIKeyModifierFlags::Control,
+                    &NSString::from_str(&input),
+                    flags,
                     action(),
                     mtm,
                 )
@@ -92,15 +123,17 @@ pub(super) fn key_commands(
 }
 
 impl GPUITextInputView {
-    /// UIKit performed a control-letter key command: the press reached
-    /// GPUI, which declined it, or never reached this view.
+    /// UIKit performed a control-key command: the press reached GPUI, which
+    /// declined it, or never reached this view.
     pub(super) fn control_key(&self, sender: Option<&AnyObject>) {
-        let control = sender
+        let keystroke = sender
             .and_then(|sender| sender.downcast_ref::<UIKeyCommand>())
-            .and_then(UIKeyCommand::input)
-            .and_then(|input| control_character(&input.to_string()));
-        if let Some(control) = control {
-            self.insert_control(&control.to_string());
+            .and_then(|command| {
+                let input = command.input()?.to_string();
+                command_keystroke(&input, command.modifierFlags())
+            });
+        if let Some(keystroke) = keystroke {
+            self.insert_key(keystroke);
         }
     }
 }

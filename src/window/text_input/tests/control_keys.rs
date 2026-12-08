@@ -15,7 +15,7 @@ use objc2_ui_kit::UIKeyModifierFlags;
 
 use super::*;
 use crate::window::text_input::control_keys::{
-    LETTERS, action, control_character, key_commands, on_mac,
+    LETTERS, action, command_keystroke, control_character, key_commands, on_mac,
 };
 
 /// What the initializer found, `None` until it ran on the main thread.
@@ -129,7 +129,8 @@ fn key_command_inputs_become_their_control_characters() {
         assert_eq!(control_character(&letter.to_string()), Some(control));
     }
     // Control-A reaches a terminal as control-A, which a Herdr prefix is.
-    let key = control_character("a").and_then(|c| keymap::control_keystroke(&c.to_string()));
+    let control = UIKeyModifierFlags::Control;
+    let key = command_keystroke("a", control);
     assert!(
         key.as_ref()
             .is_some_and(|key| key.key == "a" && key.modifiers.control),
@@ -137,5 +138,24 @@ fn key_command_inputs_become_their_control_characters() {
     );
     for input in ["c", "A", "ab", "", "1"] {
         assert_eq!(control_character(input), None, "{input:?}");
+        assert_eq!(command_keystroke(input, control), None, "{input:?}");
+    }
+}
+
+#[test]
+fn a_return_command_is_enter_with_the_modifiers_of_the_command() {
+    let control = UIKeyModifierFlags::Control;
+    for (flags, modifiers) in [
+        (control, Modifiers::control()),
+        (
+            control | UIKeyModifierFlags::Shift,
+            Modifiers::control_shift(),
+        ),
+    ] {
+        assert_eq!(
+            command_keystroke("\r", flags),
+            expected("enter", Some("\n"), modifiers),
+            "{flags:?}"
+        );
     }
 }
