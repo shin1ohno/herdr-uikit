@@ -9,6 +9,8 @@ mod external_edits;
 mod first_responder;
 mod geometry_rects;
 mod key_names;
+#[cfg(feature = "test-support")]
+pub(super) mod key_order;
 mod keystrokes;
 mod layout_directions;
 mod menu_keystrokes;

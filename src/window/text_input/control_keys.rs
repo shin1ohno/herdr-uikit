@@ -18,10 +18,14 @@
 //! the key the way `insertText:` sends a control character, which `editing`
 //! does not dispatch a second time for a press that went to UIKit.
 //!
+//! While this view is first responder the press waits its turn behind typed
+//! text (`key_queue`). UIKit then never sees it, and for a press GPUI declines
+//! the view does what the command would have done.
+//!
 //! AppKit (macOS 27.3) looks for a key command only when the input method did
 //! not take the key, so return still confirms a composition there. When the
-//! input method leaves return with shift or option alone, the press goes to
-//! UIKit first (`key_routing`) and the command confirms the composition.
+//! input method leaves return with shift or option alone, the press confirms
+//! the composition and GPUI gets no key (`key_routing`).
 //!
 //! The keypad's enter has no command: its input would be U+0003, which is
 //! control-C's too. `keymap` reads the U+2028 it types as control-return;
@@ -32,7 +36,7 @@
 
 #![allow(unsafe_code, reason = "creates UIKeyCommands through objc2")]
 
-use gpui::Keystroke;
+use gpui::{Keystroke, Modifiers};
 use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, Sel};
 use objc2::{MainThreadMarker, sel};
@@ -92,6 +96,29 @@ pub(super) fn command_keystroke(input: &str, flags: UIKeyModifierFlags) -> Optio
     keymap::control_keystroke(&control_character(input)?.to_string())
 }
 
+/// The key that the key command for a press of `key` sends, or `None` for a
+/// press without one. It can be another key: control-H sends backspace.
+pub(super) fn command_for(key: &Keystroke) -> Option<Keystroke> {
+    let Modifiers {
+        control,
+        alt,
+        shift,
+        platform,
+        function,
+    } = key.modifiers;
+    if platform || function {
+        return None;
+    }
+    if key.key == "enter" {
+        let listed = if control { !alt } else { alt || shift };
+        return listed.then(|| key.clone());
+    }
+    if !control || alt || shift {
+        return None;
+    }
+    keymap::control_keystroke(&control_character(&key.key)?.to_string())
+}
+
 /// The key commands for [`LETTERS`] with control, then for return with
 /// control, control-shift, shift, option and option-shift, or none off a Mac.
 pub(super) fn key_commands(
@@ -141,6 +168,7 @@ impl GPUITextInputView {
                 command_keystroke(&input, command.modifierFlags())
             });
         if let Some(keystroke) = keystroke {
+            self.run_waiting_keys();
             self.insert_key(keystroke);
         }
     }

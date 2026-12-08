@@ -28,6 +28,7 @@ pub(super) mod actions;
 mod control_keys;
 mod editing;
 mod geometry;
+mod key_queue;
 mod keymap;
 mod keys;
 mod positions;

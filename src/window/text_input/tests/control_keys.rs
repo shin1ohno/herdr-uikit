@@ -16,11 +16,14 @@ use objc2_ui_kit::UIKeyModifierFlags;
 use super::*;
 use crate::key_routing::uikit_first;
 use crate::window::text_input::control_keys::{
-    LETTERS, action, command_keystroke, control_character, key_commands, on_mac,
+    LETTERS, action, command_for, command_keystroke, control_character, key_commands, on_mac,
 };
 
 /// What the initializer found, `None` until it ran on the main thread.
 static OUTCOME: OnceLock<Result<Vec<String>, String>> = OnceLock::new();
+
+/// The input and modifiers of every command the view lists on a Mac.
+static CHORDS: OnceLock<Vec<(String, UIKeyModifierFlags)>> = OnceLock::new();
 
 // libtest blocks the main thread while its workers run, so this runs as a
 // Mach-O initializer on the main thread before the harness starts.
@@ -62,6 +65,7 @@ fn run(mtm: MainThreadMarker, failures: &mut Vec<String>) {
             Some((input, command.modifierFlags()))
         })
         .collect();
+    let _ = CHORDS.set(chords.clone());
     // Plain return has no command, so it still arrives as `insertText:`,
     // also when it confirms a composition.
     let (shift, option) = (UIKeyModifierFlags::Shift, UIKeyModifierFlags::Alternate);
@@ -185,5 +189,51 @@ fn return_with_shift_or_option_is_uikits_first_only_while_composing() {
         // types no printable text.
         assert!(!uikit_first(&key, || false, || true), "{flags:?}");
         assert!(uikit_first(&key, || true, || false), "{flags:?}");
+    }
+}
+
+/// Only these presses wait behind typed text, and a declined one does what
+/// its command does.
+#[test]
+fn a_press_finds_the_key_its_command_sends() {
+    let parse = |source: &str| {
+        Keystroke::parse_with_os(source, gpui::OperatingSystem::Ios)
+            .unwrap_or_else(|error| panic!("{source}: {error}"))
+    };
+    let Some(chords) = CHORDS.get() else {
+        panic!("the main-thread check did not run");
+    };
+    assert!(!chords.is_empty());
+    for (input, flags) in chords {
+        let usage = if input == "\r" {
+            UIKeyboardHIDUsage::KeyboardReturnOrEnter
+        } else {
+            UIKeyboardHIDUsage::KeyboardErrorUndefined
+        };
+        let press = stroke(usage, input, input, *flags);
+        let sent = command_keystroke(input, *flags);
+        assert!(sent.is_some(), "{input:?} {flags:?}");
+        let found = press.as_ref().and_then(command_for);
+        assert_eq!(found, sent, "{input:?} {flags:?}");
+    }
+    let backspace = command_for(&parse("ctrl-h"));
+    assert!(backspace.is_some_and(|key| key.key == "backspace"));
+    for source in [
+        "enter",
+        "cmd-enter",
+        "ctrl-alt-enter",
+        "cmd-shift-enter",
+        "a",
+        "ctrl-c",
+        "ctrl-shift-a",
+        "ctrl-alt-a",
+        "cmd-a",
+        "ctrl-space",
+        "ctrl-shift-space",
+        "left",
+        "shift-tab",
+        "alt-backspace",
+    ] {
+        assert_eq!(command_for(&parse(source)), None, "{source}");
     }
 }
