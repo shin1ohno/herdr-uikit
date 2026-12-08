@@ -1,4 +1,4 @@
-//! The Mac's control-letter key commands (`control_keys`), built as real
+//! The Mac's control-key commands (`control_keys`), built as real
 //! `UIKeyCommand`s on the main thread. On a Mac they make UIKit deliver
 //! these keys as presses; that delivery is the Mac check recorded in the
 //! pull request, not something the Simulator can show.
@@ -53,19 +53,29 @@ fn run(mtm: MainThreadMarker, failures: &mut Vec<String>) {
         failures.push("on a Mac the view lists no key commands".to_owned());
         return;
     };
-    let inputs: Vec<String> = commands
+    let control = UIKeyModifierFlags::Control;
+    let chords: Vec<(String, UIKeyModifierFlags)> = commands
         .iter()
-        .filter_map(|command| command.input().map(|input| input.to_string()))
+        .filter_map(|command| {
+            let input = command.input()?.to_string();
+            Some((input, command.modifierFlags()))
+        })
         .collect();
-    let expected: Vec<String> = LETTERS.iter().map(char::to_string).collect();
-    if inputs != expected {
-        failures.push(format!("inputs {inputs:?}, expected {expected:?}"));
+    // Return without control has no command, so it still arrives as
+    // `insertText:`, also when it confirms a composition.
+    let expected: Vec<(String, UIKeyModifierFlags)> = LETTERS
+        .iter()
+        .map(|letter| (letter.to_string(), control))
+        .chain([
+            ("\r".to_owned(), control),
+            ("\r".to_owned(), control | UIKeyModifierFlags::Shift),
+        ])
+        .collect();
+    if chords != expected {
+        failures.push(format!("chords {chords:?}, expected {expected:?}"));
     }
     for command in commands.iter() {
         let input = command.input().map(|input| input.to_string());
-        if command.modifierFlags() != UIKeyModifierFlags::Control {
-            failures.push(format!("{input:?} is not control alone"));
-        }
         if !command.wantsPriorityOverSystemBehavior() {
             failures.push(format!("{input:?} yields to the system"));
         }
@@ -80,7 +90,7 @@ fn run(mtm: MainThreadMarker, failures: &mut Vec<String>) {
 }
 
 #[test]
-fn a_mac_lists_priority_key_commands_for_the_bound_control_letters() {
+fn a_mac_lists_priority_key_commands_for_the_bound_control_keys() {
     match OUTCOME.get() {
         Some(Ok(failures)) => assert!(failures.is_empty(), "{failures:#?}"),
         Some(Err(error)) => panic!("{error}"),

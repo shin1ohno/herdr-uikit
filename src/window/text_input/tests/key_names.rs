@@ -115,6 +115,24 @@ fn us_layout_covers_letters_digits_and_punctuation() {
 }
 
 #[test]
+fn a_return_press_keeps_its_modifiers() {
+    let control = UIKeyModifierFlags::Control;
+    let shift = UIKeyModifierFlags::Shift;
+    for (flags, modifiers) in [
+        (NONE, Modifiers::default()),
+        (shift, Modifiers::shift()),
+        (control, Modifiers::control()),
+        (control | shift, Modifiers::control_shift()),
+    ] {
+        assert_eq!(
+            stroke(UIKeyboardHIDUsage::KeyboardReturnOrEnter, "\r", "\r", flags),
+            expected("enter", Some("\n"), modifiers),
+            "{flags:?}"
+        );
+    }
+}
+
+#[test]
 fn control_characters_from_insert_text_are_keys() {
     let cases = [
         ("\n", "enter", Some("\n"), Modifiers::default()),
@@ -125,6 +143,8 @@ fn control_characters_from_insert_text_are_keys() {
         ("\u{8}", "backspace", None, Modifiers::default()),
         ("\u{3}", "c", None, Modifiers::control()),
         ("\u{1a}", "z", None, Modifiers::control()),
+        // What a Mac types for control-return.
+        ("\u{2028}", "enter", None, Modifiers::control()),
     ];
     for (text, key, key_char, modifiers) in cases {
         assert_eq!(
@@ -135,6 +155,7 @@ fn control_characters_from_insert_text_are_keys() {
     }
     assert_eq!(keymap::control_keystroke("a"), None);
     assert_eq!(keymap::control_keystroke("\n\n"), None);
+    assert_eq!(keymap::control_keystroke("line\u{2028}break"), None);
     assert_eq!(keymap::control_keystroke(""), None);
 }
 
@@ -142,8 +163,11 @@ fn control_characters_from_insert_text_are_keys() {
 fn only_a_single_control_character_is_a_key() {
     assert!(keymap::is_lone_control("\n"));
     assert!(keymap::is_lone_control("\u{0}"));
+    assert!(keymap::is_lone_control("\u{2028}"));
     assert!(!keymap::is_lone_control("a"));
     assert!(!keymap::is_lone_control("line\nbreak"));
+    assert!(!keymap::is_lone_control("line\u{2028}break"));
+    assert!(!keymap::is_lone_control("\u{2028}\u{2028}"));
     assert!(!keymap::is_lone_control(""));
 }
 
