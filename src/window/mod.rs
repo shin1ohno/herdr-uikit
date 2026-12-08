@@ -34,6 +34,7 @@ mod direction;
 pub(crate) mod edit_menu;
 mod error;
 mod frame;
+mod geometry;
 pub(crate) mod input_diagnostics;
 mod input_target;
 mod keyboard;
@@ -77,6 +78,7 @@ use objc2_ui_kit::UIApplication;
 
 pub(crate) use self::direction::layout_direction_changed;
 pub(crate) use self::error::Error;
+pub use self::geometry::WindowGeometry;
 pub use self::keyboard_placement::KeyboardPlacement;
 pub(crate) use self::native_retirement_request::{
     complete_native_retirement, interrupt_native_retirement, legacy_interrupt_native_retirement,
@@ -88,7 +90,7 @@ pub(crate) use self::scene::{
     active_window, keyboard_bar_queue, keyboard_placement, scene_activation_changed,
     scene_connected, scene_disconnected, scene_geometry_changed, set_keyboard_accessory,
     set_keyboard_bar, set_native_edit_availability, set_window_content_scale, window_content_scale,
-    window_control_insets, window_fills_screen, window_stack,
+    window_control_insets, window_fills_screen, window_geometry, window_stack,
 };
 #[cfg(target_abi = "sim")]
 pub(crate) use self::scene::{keyboard_placement_sample, text_input_language};

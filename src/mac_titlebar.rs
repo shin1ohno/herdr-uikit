@@ -63,7 +63,7 @@ static SCALE: AtomicU64 = AtomicU64::new(0x3FF0_0000_0000_0000);
 
 /// Whether this process is the iPad app running on a Mac. Mac Catalyst
 /// builds, which herdr-uikit does not make, report false.
-pub(crate) fn ios_app_on_mac() -> bool {
+pub fn ios_app_on_mac() -> bool {
     NSProcessInfo::processInfo().isiOSAppOnMac()
 }
 

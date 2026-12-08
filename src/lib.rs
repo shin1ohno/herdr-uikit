@@ -54,6 +54,7 @@ mod text_input_retirement;
 mod text_system;
 mod window;
 mod window_controls;
+mod window_geometry;
 
 pub use background_task::BackgroundTask;
 pub use content_scale::{set_window_content_scale, window_content_scale};
@@ -66,6 +67,7 @@ pub use keyboard_bar::{
 #[cfg(target_abi = "sim")]
 pub use keyboard_bar::{keyboard_placement_sample, text_input_language};
 pub use layout_direction::{LayoutDirection, layout_direction, set_layout_direction};
+pub use mac_titlebar::ios_app_on_mac;
 pub use menu::set_menu_subtitles;
 pub use native_edit_action::{NativeEditAction, native_edit_action};
 pub use native_edit_availability::{NativeEditAvailability, set_native_edit_availability};
@@ -111,6 +113,7 @@ pub use text_input_retirement::{
     TextInputRetirementStatus, TextInputSessionState, retire_text_input_session,
     text_input_session_state,
 };
+pub use window::WindowGeometry;
 /// The tracing target and static codes of the input diagnostics: which view
 /// is first responder and why, keyboard dismissal transitions, GPUI text
 /// focus, and printable presses the drawing view recovered or dropped. Each
@@ -122,6 +125,7 @@ pub use window::retirement_probe;
 pub use window_controls::{
     traffic_lights_over_content, window_control_insets, window_fills_screen,
 };
+pub use window_geometry::window_geometry;
 
 /// The GPUI application on iPadOS, the counterpart of
 /// `gpui_platform::application()` on desktop targets.
