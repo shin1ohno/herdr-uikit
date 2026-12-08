@@ -9,7 +9,7 @@ use std::sync::atomic::{AtomicU8, Ordering};
 
 use objc2::MainThreadMarker;
 use objc2_foundation::{NSRange, NSString};
-use objc2_ui_kit::{UIKeyInput, UITextInput};
+use objc2_ui_kit::{UIKeyInput, UIKeyModifierFlags, UITextInput};
 
 use super::*;
 use crate::window::input_target::InputTarget;
@@ -31,8 +31,8 @@ extern "C" fn check() {
     RESULT.store(if result.is_ok() { 1 } else { 2 }, Ordering::Release);
 }
 
-/// Control-return on a Mac, as the line separator AppKit types and as the
-/// key command's action.
+/// Control-return on a Mac as the line separator AppKit types, and every
+/// return key command's action.
 fn exercise(mtm: MainThreadMarker) {
     let mut app = TestAppContext::single();
     let (entity, cx) = app.add_window_view(|_, _| Terminal::default());
@@ -77,11 +77,14 @@ fn exercise(mtm: MainThreadMarker) {
         let commits = entity.read_with(cx, |view, _| view.commits.clone());
         assert_eq!(&commits[before..], ["日本"], "the command confirms once");
     }
-    assert_eq!(returns, 2, "control-return and control-shift-return");
+    assert_eq!(
+        returns, 5,
+        "return with control, control-shift, shift, option and option-shift"
+    );
 }
 
 #[test]
-fn control_return_on_a_text_input_view_confirms_and_types_nothing() {
+fn modified_return_on_a_text_input_view_confirms_and_types_nothing() {
     assert_eq!(
         RESULT.load(Ordering::Acquire),
         1,
@@ -147,6 +150,35 @@ fn control_return_insertion_commits_and_only_the_next_one_is_sent(cx: &mut TestA
         assert_eq!(
             &view.read_with(cx, |view, _| view.commits.clone())[count..],
             &["日本😀"]
+        );
+    }
+}
+
+#[gpui::test]
+fn a_return_command_confirms_and_its_press_sends_no_key(cx: &mut TestAppContext) {
+    let (view, cx) = cx.add_window_view(|_, _| Terminal::default());
+    let mut handler = cx.update(|window, cx| {
+        PlatformInputHandler::new(
+            window.to_async(cx),
+            Box::new(ElementInputHandler::new(Bounds::default(), view.clone())),
+        )
+    });
+    let (shift, option) = (UIKeyModifierFlags::Shift, UIKeyModifierFlags::Alternate);
+    for flags in [shift, option, option | shift] {
+        let key = control_keys::command_keystroke("\r", flags)
+            .unwrap_or_else(|| panic!("return is a key"));
+        let count = view.read_with(cx, |view, _| view.commits.len());
+        handler.replace_and_mark_text_in_range(None, "日本😀", None);
+        // The press went to UIKit, which repeats the command while the key
+        // is held.
+        for _ in 0..3 {
+            assert!(!editing::control_input(&mut handler, &key, true));
+        }
+        assert_eq!(handler.marked_text_range(), None);
+        assert_eq!(
+            &view.read_with(cx, |view, _| view.commits.clone())[count..],
+            &["日本😀"],
+            "{flags:?}"
         );
     }
 }

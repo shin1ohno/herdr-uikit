@@ -118,9 +118,17 @@ fn us_layout_covers_letters_digits_and_punctuation() {
 fn a_return_press_keeps_its_modifiers() {
     let control = UIKeyModifierFlags::Control;
     let shift = UIKeyModifierFlags::Shift;
+    let option = UIKeyModifierFlags::Alternate;
+    let option_shift = Modifiers {
+        alt: true,
+        shift: true,
+        ..Modifiers::default()
+    };
     for (flags, modifiers) in [
         (NONE, Modifiers::default()),
         (shift, Modifiers::shift()),
+        (option, Modifiers::alt()),
+        (option | shift, option_shift),
         (control, Modifiers::control()),
         (control | shift, Modifiers::control_shift()),
     ] {

@@ -1,4 +1,4 @@
-//! The Mac's control-key commands (`control_keys`), built as real
+//! The Mac's key commands (`control_keys`), built as real
 //! `UIKeyCommand`s on the main thread. On a Mac they make UIKit deliver
 //! these keys as presses; that delivery is the Mac check recorded in the
 //! pull request, not something the Simulator can show.
@@ -14,6 +14,7 @@ use objc2::MainThreadMarker;
 use objc2_ui_kit::UIKeyModifierFlags;
 
 use super::*;
+use crate::key_routing::uikit_first;
 use crate::window::text_input::control_keys::{
     LETTERS, action, command_keystroke, control_character, key_commands, on_mac,
 };
@@ -61,14 +62,18 @@ fn run(mtm: MainThreadMarker, failures: &mut Vec<String>) {
             Some((input, command.modifierFlags()))
         })
         .collect();
-    // Return without control has no command, so it still arrives as
-    // `insertText:`, also when it confirms a composition.
+    // Plain return has no command, so it still arrives as `insertText:`,
+    // also when it confirms a composition.
+    let (shift, option) = (UIKeyModifierFlags::Shift, UIKeyModifierFlags::Alternate);
     let expected: Vec<(String, UIKeyModifierFlags)> = LETTERS
         .iter()
         .map(|letter| (letter.to_string(), control))
         .chain([
             ("\r".to_owned(), control),
-            ("\r".to_owned(), control | UIKeyModifierFlags::Shift),
+            ("\r".to_owned(), control | shift),
+            ("\r".to_owned(), shift),
+            ("\r".to_owned(), option),
+            ("\r".to_owned(), option | shift),
         ])
         .collect();
     if chords != expected {
@@ -90,7 +95,7 @@ fn run(mtm: MainThreadMarker, failures: &mut Vec<String>) {
 }
 
 #[test]
-fn a_mac_lists_priority_key_commands_for_the_bound_control_keys() {
+fn a_mac_lists_priority_key_commands_for_control_keys_and_modified_return() {
     match OUTCOME.get() {
         Some(Ok(failures)) => assert!(failures.is_empty(), "{failures:#?}"),
         Some(Err(error)) => panic!("{error}"),
@@ -144,12 +149,23 @@ fn key_command_inputs_become_their_control_characters() {
 
 #[test]
 fn a_return_command_is_enter_with_the_modifiers_of_the_command() {
-    let control = UIKeyModifierFlags::Control;
+    let (control, shift, option) = (
+        UIKeyModifierFlags::Control,
+        UIKeyModifierFlags::Shift,
+        UIKeyModifierFlags::Alternate,
+    );
     for (flags, modifiers) in [
         (control, Modifiers::control()),
+        (control | shift, Modifiers::control_shift()),
+        (shift, Modifiers::shift()),
+        (option, Modifiers::alt()),
         (
-            control | UIKeyModifierFlags::Shift,
-            Modifiers::control_shift(),
+            option | shift,
+            Modifiers {
+                alt: true,
+                shift: true,
+                ..Modifiers::default()
+            },
         ),
     ] {
         assert_eq!(
@@ -157,5 +173,17 @@ fn a_return_command_is_enter_with_the_modifiers_of_the_command() {
             expected("enter", Some("\n"), modifiers),
             "{flags:?}"
         );
+    }
+}
+
+#[test]
+fn return_with_shift_or_option_is_uikits_first_only_while_composing() {
+    let (shift, option) = (UIKeyModifierFlags::Shift, UIKeyModifierFlags::Alternate);
+    for flags in [shift, option, option | shift] {
+        let key = command_keystroke("\r", flags).unwrap_or_else(|| panic!("return is a key"));
+        // An input mode that composes does not hold the key back either: it
+        // types no printable text.
+        assert!(!uikit_first(&key, || false, || true), "{flags:?}");
+        assert!(uikit_first(&key, || true, || false), "{flags:?}");
     }
 }
