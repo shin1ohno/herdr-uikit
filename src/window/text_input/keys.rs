@@ -143,6 +143,17 @@ impl KeyState {
             .is_some_and(|repeat| repeat.usage == usage)
     }
 
+    /// The key to repeat, and whether GPUI declined its press. Two keys can
+    /// share a name (return and the keypad's enter), so this goes by usage.
+    fn repeating(&self) -> Option<(Keystroke, bool)> {
+        let Repeat { usage, keystroke } = self.repeat.as_ref()?;
+        let declined = self
+            .presses
+            .iter()
+            .any(|press| press.usage == *usage && press.route == Route::Forwarded);
+        Some((keystroke.clone(), declined))
+    }
+
     fn ended(&mut self, usage: isize) {
         self.presses.retain(|press| press.usage != usage);
     }
@@ -637,15 +648,9 @@ impl GPUITextInputView {
     /// Repeats the held key once; false when no key repeats. A key GPUI
     /// declined repeats only what UIKit would do with it.
     pub(super) fn repeat_once(&self) -> bool {
-        let (keystroke, declined) = {
-            let keys = self.ivars().keys.borrow();
-            let Some(repeat) = keys.repeat.as_ref() else {
-                return false;
-            };
-            (
-                repeat.keystroke.clone(),
-                keys.is_forwarded(&repeat.keystroke.key),
-            )
+        let repeating = self.ivars().keys.borrow().repeating();
+        let Some((keystroke, declined)) = repeating else {
+            return false;
         };
         if declined {
             self.declined(&keystroke);
@@ -719,6 +724,20 @@ mod witness_tests {
     //! S8: every field of the key state reaches the witness. These build the
     //! private state directly, so they live beside it.
     use super::*;
+
+    #[test]
+    fn a_declined_key_of_the_same_name_does_not_change_a_repeat() {
+        let mut keys = KeyState::default();
+        keys.began(88, Route::Forwarded, "enter".into(), 0);
+        keys.began(40, Route::Gpui, "enter".into(), 0);
+        keys.repeat = Some(Repeat {
+            usage: 40,
+            keystroke: Keystroke::default(),
+        });
+        assert_eq!(keys.repeating(), Some((Keystroke::default(), false)));
+        keys.began(40, Route::Forwarded, "enter".into(), 0);
+        assert_eq!(keys.repeating(), Some((Keystroke::default(), true)));
+    }
 
     #[test]
     fn key_witness_reflects_key_state() {

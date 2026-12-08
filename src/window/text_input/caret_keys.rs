@@ -132,7 +132,7 @@ impl GPUITextInputView {
                     self.ivars().extended.replace(Some((range, to)));
                 }
             }
-            // Deletes a whole character, also inside the handler's own rules.
+            // `deleteBackward` finds the character before the caret itself.
             Edit::Delete if unit == Unit::Character && back => self.delete_backward(),
             Edit::Delete => {
                 let range = if selection.is_empty() {
