@@ -24,7 +24,7 @@ use objc2_ui_kit::{UIKeyModifierFlags, UIKeyboardHIDUsage, UITextInput};
 use super::super::{TextInputView, view_class::GPUITextInputView};
 use crate::{menu::Shortcut, window::input_target::InputTarget};
 use field::Field;
-use native::{Mac, Phase, press, run_main_queue, type_text};
+use native::{Mac, Phase, log_uikit_releases, press, run_main_queue, type_text};
 
 const NONE: UIKeyModifierFlags = UIKeyModifierFlags::empty();
 const CONTROL: UIKeyModifierFlags = UIKeyModifierFlags::Control;
@@ -147,6 +147,25 @@ fn two_keys_behind_text(mtm: MainThreadMarker) {
     );
 }
 
+/// The block of the first key must leave the second one in line.
+fn text_between_two_keys(mtm: MainThreadMarker) {
+    let entries = keys_on_mac(mtm, true, |rig| {
+        rig.tap(ENTER, SHIFT);
+        type_text(&rig.view(), "a");
+        rig.tap(UIKeyboardHIDUsage::KeyboardA, CONTROL);
+    });
+    assert_eq!(
+        entries,
+        [
+            "down shift-enter",
+            "up shift-enter",
+            "text a",
+            "down ctrl-a",
+            "up ctrl-a"
+        ]
+    );
+}
+
 fn a_confirming_then_a_modified_return(mtm: MainThreadMarker) {
     for (flags, name) in [
         (CONTROL, "ctrl-enter"),
@@ -210,6 +229,23 @@ fn a_key_held_past_its_turn_repeats_and_a_released_one_does_not(mtm: MainThreadM
     }
 }
 
+/// GPUI hears of this release later, but the key is up.
+fn a_release_behind_a_waiting_key_stops_its_repeat_at_once(mtm: MainThreadMarker) {
+    let left = UIKeyboardHIDUsage::KeyboardLeftArrow;
+    let entries = keys_on_mac(mtm, true, |rig| {
+        rig.began(left, NONE);
+        rig.began(ENTER, SHIFT);
+        assert!(rig.repeating(), "the arrow is still held");
+        rig.ended(left, NONE);
+        assert!(!rig.repeating(), "the arrow is up");
+        rig.ended(ENTER, SHIFT);
+    });
+    assert_eq!(
+        entries,
+        ["down left", "down shift-enter", "up left", "up shift-enter"]
+    );
+}
+
 /// A press without a key command cannot wait. It runs the waiting keys first,
 /// and text still on its way arrives after both.
 fn another_press_runs_waiting_keys_first(mtm: MainThreadMarker) {
@@ -243,6 +279,8 @@ fn another_press_runs_waiting_keys_first(mtm: MainThreadMarker) {
         log::on_down(move || view.ivars().target.client.retire());
         rig.began(left, NONE);
         assert!(!rig.repeating());
+        let presses = rig.view().key_witness().presses;
+        assert_eq!(presses, 1, "only the key that ran");
     });
     assert_eq!(entries, ["down shift-enter"]);
 }
@@ -253,6 +291,7 @@ fn a_press_is_dropped_when_its_client_goes_away(mtm: MainThreadMarker) {
         rig.view().ivars().target.client.retire();
         run_main_queue();
         assert!(!rig.repeating(), "retired client");
+        assert_eq!(rig.view().key_witness().presses, 0, "retired client");
     });
     assert_eq!(entries, Vec::<String>::new(), "retired client");
     // Closing the window drops its text input view.
@@ -284,6 +323,38 @@ fn a_dialog_drops_waiting_presses_and_fences_held_keys(mtm: MainThreadMarker) {
         assert_eq!(rig.view().key_witness().presses, 0);
     });
     assert_eq!(entries, Vec::<String>::new());
+    // A modifier released behind a waiting key is up for GPUI as well.
+    let shift = UIKeyboardHIDUsage::KeyboardLeftShift;
+    let _mac = Mac::new(mtm);
+    let entries = record(mtm, true, |rig| {
+        rig.began(shift, SHIFT);
+        rig.tap(ENTER, SHIFT);
+        rig.ended(shift, NONE);
+        assert!(rig.view().release_held_for_modal().is_empty());
+        run_main_queue();
+    });
+    assert_eq!(entries, ["modifiers shift-", "modifiers none"]);
+}
+
+/// UIKit did not see the press begin.
+fn uikit_gets_no_release_of_a_press_that_waited(mtm: MainThreadMarker) {
+    let _uikit = log_uikit_releases(mtm);
+    let released = |held: bool, usage, flags| {
+        let entries = keys_on_mac(mtm, false, |rig| {
+            rig.began(usage, flags);
+            if held {
+                run_main_queue();
+            }
+            rig.ended(usage, flags);
+        });
+        entries.iter().any(|entry| entry == "uikit release")
+    };
+    for held in [false, true] {
+        assert!(!released(held, ENTER, SHIFT), "held: {held}");
+        // UIKit got this declined press at once.
+        let left = UIKeyboardHIDUsage::KeyboardLeftArrow;
+        assert!(released(held, left, NONE), "held: {held}");
+    }
 }
 
 fn modifiers_end_released_after_a_waiting_key(mtm: MainThreadMarker) {
@@ -450,9 +521,12 @@ main_thread_checks! {
     mac_delivers_text_then_key_as_typed: text_then_key,
     mac_delivers_key_then_text_as_typed: key_then_text,
     mac_delivers_two_keys_behind_text_as_typed: two_keys_behind_text,
+    mac_delivers_text_between_two_keys_as_typed: text_between_two_keys,
     mac_sends_a_modified_return_after_the_confirmed_text: a_confirming_then_a_modified_return,
     mac_confirms_an_open_composition_without_a_key: a_modified_return_confirms_an_open_composition,
     mac_repeats_only_a_key_still_held: a_key_held_past_its_turn_repeats_and_a_released_one_does_not,
+    mac_stops_a_repeat_when_its_release_arrives: a_release_behind_a_waiting_key_stops_its_repeat_at_once,
+    mac_keeps_the_release_of_a_waiting_press: uikit_gets_no_release_of_a_press_that_waited,
     mac_drops_a_press_whose_client_went_away: a_press_is_dropped_when_its_client_goes_away,
     mac_drops_waiting_presses_for_a_dialog: a_dialog_drops_waiting_presses_and_fences_held_keys,
     mac_leaves_no_modifier_held: modifiers_end_released_after_a_waiting_key,

@@ -20,10 +20,11 @@ use objc2::{
 };
 use objc2_foundation::{NSProcessInfo, NSRunLoop, NSSet, NSString};
 use objc2_ui_kit::{
-    UIKey, UIKeyInput, UIKeyModifierFlags, UIKeyboardHIDUsage, UIPress, UIPressesEvent,
+    UIKey, UIKeyInput, UIKeyModifierFlags, UIKeyboardHIDUsage, UIPress, UIPressesEvent, UIView,
 };
 
 use super::super::super::view_class::GPUITextInputView;
+use super::log;
 
 pub(super) struct KeyIvars {
     usage: UIKeyboardHIDUsage,
@@ -151,52 +152,86 @@ pub(super) fn run_main_queue() {
 }
 
 type Getter = unsafe extern "C-unwind" fn(*const AnyObject, Sel) -> Bool;
+type Presses =
+    unsafe extern "C-unwind" fn(*const AnyObject, Sel, *const AnyObject, *const AnyObject);
 
 unsafe extern "C-unwind" fn yes(_: *const AnyObject, _: Sel) -> Bool {
     Bool::YES
 }
 
-/// A boolean getter that answers yes until dropped.
-struct Yes {
+unsafe extern "C-unwind" fn log_release(
+    _: *const AnyObject,
+    _: Sel,
+    _: *const AnyObject,
+    _: *const AnyObject,
+) {
+    log::push("uikit release".to_owned());
+}
+
+/// A method with another implementation until dropped.
+pub(super) struct Override {
     method: &'static Method,
     original: Imp,
 }
 
-impl Yes {
-    fn new(class: &'static AnyClass, getter: Sel, _: MainThreadMarker) -> Self {
-        let Some(method) = class.instance_method(getter) else {
-            panic!("{class} has no {getter}");
+impl Override {
+    /// # Safety
+    ///
+    /// `imp` takes and returns what `method` of `class` does.
+    unsafe fn new(class: &'static AnyClass, method: Sel, imp: Imp, _: MainThreadMarker) -> Self {
+        let Some(method) = class.instance_method(method) else {
+            panic!("{class} has no {method}");
         };
-        // SAFETY: the getter takes nothing and returns a BOOL, as `yes` does.
-        // Only the main thread uses it, before the tests start.
-        let original = unsafe { method.set_implementation(transmute::<Getter, Imp>(yes)) };
+        // SAFETY: the caller's promise. Only the main thread uses the method,
+        // before the tests start.
+        let original = unsafe { method.set_implementation(imp) };
         Self { method, original }
+    }
+
+    fn yes(class: &'static AnyClass, getter: Sel, mtm: MainThreadMarker) -> Self {
+        // SAFETY: the getter takes nothing and returns a BOOL, as `yes` does.
+        unsafe { Self::new(class, getter, transmute::<Getter, Imp>(yes), mtm) }
     }
 }
 
-impl Drop for Yes {
+impl Drop for Override {
     fn drop(&mut self) {
         // SAFETY: the implementation this method had.
         unsafe { self.method.set_implementation(self.original) };
     }
 }
 
+/// Until dropped, a release the view hands to UIKit goes to the log instead.
+pub(super) fn log_uikit_releases(mtm: MainThreadMarker) -> Override {
+    let method = sel!(pressesEnded:withEvent:);
+    // SAFETY: the method takes two objects and returns nothing, as
+    // `log_release` does.
+    unsafe {
+        Override::new(
+            UIView::class(),
+            method,
+            transmute::<Presses, Imp>(log_release),
+            mtm,
+        )
+    }
+}
+
 /// Until dropped, the process is an iPad app on a Mac and every responder is
 /// first responder.
 pub(super) struct Mac {
-    _app: Yes,
-    _responder: Yes,
+    _app: Override,
+    _responder: Override,
 }
 
 impl Mac {
     pub(super) fn new(mtm: MainThreadMarker) -> Self {
         Self {
-            _app: Yes::new(
+            _app: Override::yes(
                 NSProcessInfo::processInfo().class(),
                 sel!(isiOSAppOnMac),
                 mtm,
             ),
-            _responder: Yes::new(GPUITextInputView::class(), sel!(isFirstResponder), mtm),
+            _responder: Override::yes(GPUITextInputView::class(), sel!(isFirstResponder), mtm),
         }
     }
 }

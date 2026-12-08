@@ -22,6 +22,9 @@ use crate::window::text_input::control_keys::{
 /// What the initializer found, `None` until it ran on the main thread.
 static OUTCOME: OnceLock<Result<Vec<String>, String>> = OnceLock::new();
 
+/// The input and modifiers of every command the view lists on a Mac.
+static CHORDS: OnceLock<Vec<(String, UIKeyModifierFlags)>> = OnceLock::new();
+
 // libtest blocks the main thread while its workers run, so this runs as a
 // Mach-O initializer on the main thread before the harness starts.
 // SAFETY: __mod_init_func contains C-ABI functions taking no arguments and
@@ -62,6 +65,7 @@ fn run(mtm: MainThreadMarker, failures: &mut Vec<String>) {
             Some((input, command.modifierFlags()))
         })
         .collect();
+    let _ = CHORDS.set(chords.clone());
     // Plain return has no command, so it still arrives as `insertText:`,
     // also when it confirms a composition.
     let (shift, option) = (UIKeyModifierFlags::Shift, UIKeyModifierFlags::Alternate);
@@ -196,22 +200,24 @@ fn a_press_finds_the_key_its_command_sends() {
         Keystroke::parse_with_os(source, gpui::OperatingSystem::Ios)
             .unwrap_or_else(|error| panic!("{source}: {error}"))
     };
-    let control = UIKeyModifierFlags::Control;
-    for letter in LETTERS {
-        let sent = command_keystroke(&letter.to_string(), control);
-        assert!(sent.is_some(), "{letter}");
-        assert_eq!(command_for(&parse(&format!("ctrl-{letter}"))), sent);
+    let Some(chords) = CHORDS.get() else {
+        panic!("the main-thread check did not run");
+    };
+    assert!(!chords.is_empty());
+    for (input, flags) in chords {
+        let usage = if input == "\r" {
+            UIKeyboardHIDUsage::KeyboardReturnOrEnter
+        } else {
+            UIKeyboardHIDUsage::KeyboardErrorUndefined
+        };
+        let press = stroke(usage, input, input, *flags);
+        let sent = command_keystroke(input, *flags);
+        assert!(sent.is_some(), "{input:?} {flags:?}");
+        let found = press.as_ref().and_then(command_for);
+        assert_eq!(found, sent, "{input:?} {flags:?}");
     }
     let backspace = command_for(&parse("ctrl-h"));
     assert!(backspace.is_some_and(|key| key.key == "backspace"));
-    let shift = UIKeyModifierFlags::Shift;
-    let option = UIKeyModifierFlags::Alternate;
-    for flags in [control, control | shift, shift, option, option | shift] {
-        // Built as the press is.
-        let sent = command_keystroke("\r", flags);
-        assert!(sent.is_some(), "{flags:?}");
-        assert_eq!(sent.as_ref().and_then(command_for), sent);
-    }
     for source in [
         "enter",
         "cmd-enter",
