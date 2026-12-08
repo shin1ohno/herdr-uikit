@@ -1,4 +1,4 @@
-//! The Mac's control-letter key commands (`control_keys`), built as real
+//! The Mac's control-key commands (`control_keys`), built as real
 //! `UIKeyCommand`s on the main thread. On a Mac they make UIKit deliver
 //! these keys as presses; that delivery is the Mac check recorded in the
 //! pull request, not something the Simulator can show.
@@ -15,7 +15,7 @@ use objc2_ui_kit::UIKeyModifierFlags;
 
 use super::*;
 use crate::window::text_input::control_keys::{
-    LETTERS, action, control_character, key_commands, on_mac,
+    LETTERS, action, command_keystroke, control_character, key_commands, on_mac,
 };
 
 /// What the initializer found, `None` until it ran on the main thread.
@@ -53,19 +53,29 @@ fn run(mtm: MainThreadMarker, failures: &mut Vec<String>) {
         failures.push("on a Mac the view lists no key commands".to_owned());
         return;
     };
-    let inputs: Vec<String> = commands
+    let control = UIKeyModifierFlags::Control;
+    let chords: Vec<(String, UIKeyModifierFlags)> = commands
         .iter()
-        .filter_map(|command| command.input().map(|input| input.to_string()))
+        .filter_map(|command| {
+            let input = command.input()?.to_string();
+            Some((input, command.modifierFlags()))
+        })
         .collect();
-    let expected: Vec<String> = LETTERS.iter().map(char::to_string).collect();
-    if inputs != expected {
-        failures.push(format!("inputs {inputs:?}, expected {expected:?}"));
+    // Return without control has no command, so it still arrives as
+    // `insertText:`, also when it confirms a composition.
+    let expected: Vec<(String, UIKeyModifierFlags)> = LETTERS
+        .iter()
+        .map(|letter| (letter.to_string(), control))
+        .chain([
+            ("\r".to_owned(), control),
+            ("\r".to_owned(), control | UIKeyModifierFlags::Shift),
+        ])
+        .collect();
+    if chords != expected {
+        failures.push(format!("chords {chords:?}, expected {expected:?}"));
     }
     for command in commands.iter() {
         let input = command.input().map(|input| input.to_string());
-        if command.modifierFlags() != UIKeyModifierFlags::Control {
-            failures.push(format!("{input:?} is not control alone"));
-        }
         if !command.wantsPriorityOverSystemBehavior() {
             failures.push(format!("{input:?} yields to the system"));
         }
@@ -80,7 +90,7 @@ fn run(mtm: MainThreadMarker, failures: &mut Vec<String>) {
 }
 
 #[test]
-fn a_mac_lists_priority_key_commands_for_the_bound_control_letters() {
+fn a_mac_lists_priority_key_commands_for_the_bound_control_keys() {
     match OUTCOME.get() {
         Some(Ok(failures)) => assert!(failures.is_empty(), "{failures:#?}"),
         Some(Err(error)) => panic!("{error}"),
@@ -119,7 +129,8 @@ fn key_command_inputs_become_their_control_characters() {
         assert_eq!(control_character(&letter.to_string()), Some(control));
     }
     // Control-A reaches a terminal as control-A, which a Herdr prefix is.
-    let key = control_character("a").and_then(|c| keymap::control_keystroke(&c.to_string()));
+    let control = UIKeyModifierFlags::Control;
+    let key = command_keystroke("a", control);
     assert!(
         key.as_ref()
             .is_some_and(|key| key.key == "a" && key.modifiers.control),
@@ -127,5 +138,24 @@ fn key_command_inputs_become_their_control_characters() {
     );
     for input in ["c", "A", "ab", "", "1"] {
         assert_eq!(control_character(input), None, "{input:?}");
+        assert_eq!(command_keystroke(input, control), None, "{input:?}");
+    }
+}
+
+#[test]
+fn a_return_command_is_enter_with_the_modifiers_of_the_command() {
+    let control = UIKeyModifierFlags::Control;
+    for (flags, modifiers) in [
+        (control, Modifiers::control()),
+        (
+            control | UIKeyModifierFlags::Shift,
+            Modifiers::control_shift(),
+        ),
+    ] {
+        assert_eq!(
+            command_keystroke("\r", flags),
+            expected("enter", Some("\n"), modifiers),
+            "{flags:?}"
+        );
     }
 }

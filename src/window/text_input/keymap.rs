@@ -335,6 +335,10 @@ fn shifted_key(
     (base.chars().eq(std::iter::once(lower)) && upper != lower).then(|| upper.to_string())
 }
 
+/// What a Mac types for control-return (`insertLineBreak:`) when no key
+/// command takes it, as for the keypad's enter.
+const LINE_SEPARATOR: char = '\u{2028}';
+
 /// The key a lone control character typed through `insertText:` stands for,
 /// so the software keyboard's return key reaches GPUI as `enter`.
 pub(super) fn control_keystroke(text: &str) -> Option<Keystroke> {
@@ -344,6 +348,7 @@ pub(super) fn control_keystroke(text: &str) -> Option<Keystroke> {
     };
     let (key, key_char, control) = match c {
         '\n' | '\r' => ("enter".to_owned(), Some("\n"), false),
+        LINE_SEPARATOR => ("enter".to_owned(), None, true),
         '\t' => ("tab".to_owned(), Some("\t"), false),
         '\u{1b}' => ("escape".to_owned(), None, false),
         '\u{8}' | '\u{7f}' => ("backspace".to_owned(), None, false),
@@ -363,11 +368,12 @@ pub(super) fn control_keystroke(text: &str) -> Option<Keystroke> {
     })
 }
 
-/// Whether `text` is a single control character, which is a key and never
-/// text: an unhandled one is dropped, as macOS drops an unhandled return.
+/// Whether `text` is a single control character or [`LINE_SEPARATOR`], which
+/// is a key and never text: an unhandled one is dropped, as macOS drops an
+/// unhandled return.
 pub(super) fn is_lone_control(text: &str) -> bool {
     let mut chars = text.chars();
-    matches!((chars.next(), chars.next()), (Some(c), None) if c.is_control())
+    matches!((chars.next(), chars.next()), (Some(c), None) if c.is_control() || c == LINE_SEPARATOR)
 }
 
 /// The software keyboard's backspace, as GPUI binds it.

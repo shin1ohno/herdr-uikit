@@ -47,13 +47,17 @@ impl GPUITextInputView {
     }
 
     /// A lone control character is a key: the software keyboard's return
-    /// key reaches a terminal as `enter`. A hardware key that UIKit typed
-    /// after GPUI declined it is not dispatched a second time, and an
+    /// key reaches a terminal as `enter`.
+    fn insert_control(&self, text: &str) {
+        if let Some(keystroke) = keymap::control_keystroke(text) {
+            self.insert_key(keystroke);
+        }
+    }
+
+    /// A key UIKit delivered as text or as a key command. A hardware key
+    /// that GPUI already declined is not dispatched a second time, and an
     /// unhandled key types nothing, as on macOS.
-    pub(super) fn insert_control(&self, text: &str) {
-        let Some(keystroke) = keymap::control_keystroke(text) else {
-            return;
-        };
+    pub(super) fn insert_key(&self, keystroke: Keystroke) {
         if keystroke.key == "escape" {
             self.trace_escape("control-insertion");
         }
