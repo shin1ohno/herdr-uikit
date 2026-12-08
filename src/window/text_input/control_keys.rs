@@ -96,8 +96,9 @@ pub(super) fn command_keystroke(input: &str, flags: UIKeyModifierFlags) -> Optio
     keymap::control_keystroke(&control_character(input)?.to_string())
 }
 
-/// Whether one of the key commands below stands for `key`.
-pub(super) fn has_command(key: &Keystroke) -> bool {
+/// The key that the key command for a press of `key` sends, or `None` for a
+/// press without one. It can be another key: control-H sends backspace.
+pub(super) fn command_for(key: &Keystroke) -> Option<Keystroke> {
     let Modifiers {
         control,
         alt,
@@ -106,16 +107,16 @@ pub(super) fn has_command(key: &Keystroke) -> bool {
         function,
     } = key.modifiers;
     if platform || function {
-        return false;
+        return None;
     }
     if key.key == "enter" {
-        return if control { !alt } else { alt || shift };
+        let listed = if control { !alt } else { alt || shift };
+        return listed.then(|| key.clone());
     }
-    let mut chars = key.key.chars();
-    let (Some(letter), None) = (chars.next(), chars.next()) else {
-        return false;
-    };
-    control && !alt && !shift && LETTERS.contains(&letter)
+    if !control || alt || shift {
+        return None;
+    }
+    keymap::control_keystroke(&control_character(&key.key)?.to_string())
 }
 
 /// The key commands for [`LETTERS`] with control, then for return with

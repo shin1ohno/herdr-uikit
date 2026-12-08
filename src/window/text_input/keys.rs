@@ -334,7 +334,8 @@ impl GPUITextInputView {
             && facts
                 .keystroke
                 .as_ref()
-                .is_some_and(control_keys::has_command)
+                .and_then(control_keys::command_for)
+                .is_some()
     }
 
     /// A modifier change waits only behind a press: the press adopts the
@@ -391,9 +392,16 @@ impl GPUITextInputView {
             return;
         }
         self.stop_repeat();
-        if route == Route::Forwarded {
-            // UIKit would only perform the key command (`control_key`).
-            self.insert_key(keystroke);
+        // All UIKit would do is perform the key command (`control_key`).
+        if route == Route::Forwarded
+            && let Some(command) = control_keys::command_for(&keystroke)
+        {
+            self.insert_key(command.clone());
+            // UIKit repeats the command while the key is held. That only
+            // counts when it sends another key than the one GPUI declined.
+            if !released && command.key != keystroke.key {
+                self.start_repeat(usage, command);
+            }
         }
     }
 

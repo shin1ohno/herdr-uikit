@@ -75,6 +75,7 @@ fn characters(usage: UIKeyboardHIDUsage) -> &'static str {
         UIKeyboardHIDUsage::KeyboardReturnOrEnter => "\r",
         UIKeyboardHIDUsage::KeyboardSpacebar => " ",
         UIKeyboardHIDUsage::KeyboardA => "a",
+        UIKeyboardHIDUsage::KeyboardH => "h",
         UIKeyboardHIDUsage::KeyboardJ => "j",
         _ => "",
     }
@@ -335,6 +336,34 @@ fn a_declined_key_is_offered_once(mtm: MainThreadMarker) {
     assert_eq!(entries, ["down ctrl-enter", "text か", "up ctrl-enter"]);
 }
 
+/// Control-H is the one chord whose command sends another key.
+fn a_declined_control_h_is_backspace_while_held(mtm: MainThreadMarker) {
+    let h = UIKeyboardHIDUsage::KeyboardH;
+    let expected = [
+        "text a",
+        "down ctrl-h",
+        "down backspace",
+        "up backspace",
+        "up ctrl-h",
+    ];
+    let entries = keys_on_mac(mtm, false, |rig| {
+        type_text(&rig.view(), "a");
+        rig.began(h, CONTROL);
+        run_main_queue();
+        assert!(rig.repeating(), "held");
+        rig.ended(h, CONTROL);
+        assert!(!rig.repeating(), "released");
+    });
+    assert_eq!(entries, expected);
+    let entries = keys_on_mac(mtm, false, |rig| {
+        type_text(&rig.view(), "a");
+        rig.tap(h, CONTROL);
+        run_main_queue();
+        assert!(!rig.repeating(), "released before its turn");
+    });
+    assert_eq!(entries, expected);
+}
+
 fn input_source_switching_stays_with_uikit(mtm: MainThreadMarker) {
     let space = UIKeyboardHIDUsage::KeyboardSpacebar;
     for flags in [CONTROL, CONTROL | SHIFT] {
@@ -428,6 +457,7 @@ main_thread_checks! {
     mac_drops_waiting_presses_for_a_dialog: a_dialog_drops_waiting_presses_and_fences_held_keys,
     mac_leaves_no_modifier_held: modifiers_end_released_after_a_waiting_key,
     mac_offers_a_declined_key_once: a_declined_key_is_offered_once,
+    mac_turns_a_declined_control_h_into_backspace: a_declined_control_h_is_backspace_while_held,
     mac_leaves_input_source_switching_to_uikit: input_source_switching_stays_with_uikit,
     mac_runs_waiting_keys_before_a_menu_shortcut: a_menu_shortcut_follows_a_waiting_key,
     mac_runs_waiting_keys_before_another_press: another_press_runs_waiting_keys_first,
