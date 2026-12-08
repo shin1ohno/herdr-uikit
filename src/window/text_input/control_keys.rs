@@ -1,4 +1,5 @@
-//! Control keys on a Mac, where AppKit would take them first.
+//! Control keys and modified return on a Mac, where AppKit would take them
+//! first.
 //!
 //! An iPad app running on a Mac ("Designed for iPad") gets its hardware keys
 //! through AppKit while this view is the text input client. AppKit looks a
@@ -7,17 +8,24 @@
 //! (`moveToBeginningOfParagraph:`), was consumed as a text command and never
 //! reached `pressesBegan:withEvent:`: terminal programs and the consumer's
 //! key handling (a Herdr prefix) never got it. Control-return is bound to
-//! `insertLineBreak:`, which typed U+2028 instead. On the Mac (macOS 26.7) a
-//! `UIKeyCommand` for the chord whose `wantsPriorityOverSystemBehavior` is
-//! set makes UIKit deliver the key as a press again, so it takes the same
+//! `insertLineBreak:`, which typed U+2028 instead. Return with shift, option
+//! or both typed a line feed, the same as plain return. On the Mac (macOS
+//! 26.7) a `UIKeyCommand` for the chord whose `wantsPriorityOverSystemBehavior`
+//! is set makes UIKit deliver the key as a press again, so it takes the same
 //! route through `keys` as on an iPad: GPUI gets it first, and a press GPUI
 //! handles never performs the command. Only when GPUI declines the press does
 //! UIKit perform the command; [`GPUITextInputView::control_key`] then sends
 //! the key the way `insertText:` sends a control character, which `editing`
 //! does not dispatch a second time for a press that went to UIKit.
 //!
+//! AppKit (macOS 27.3) looks for a key command only when the input method did
+//! not take the key, so return still confirms a composition there. When the
+//! input method leaves return with shift or option alone, the press goes to
+//! UIKit first (`key_routing`) and the command confirms the composition.
+//!
 //! The keypad's enter has no command: its input would be U+0003, which is
-//! control-C's too. `keymap` reads the U+2028 it types as control-return.
+//! control-C's too. `keymap` reads the U+2028 it types as control-return;
+//! with shift or option it stays plain enter.
 //!
 //! On an iPad the view lists no key commands, so nothing changes there:
 //! these keys already arrive as presses.
@@ -46,7 +54,7 @@ pub(super) const LETTERS: [char; 14] = [
 /// The return key as a key command's input.
 const RETURN: &str = "\r";
 
-/// The action of the control-key commands.
+/// The action of the key commands.
 pub(super) fn action() -> Sel {
     sel!(herdrControlKey:)
 }
@@ -85,7 +93,7 @@ pub(super) fn command_keystroke(input: &str, flags: UIKeyModifierFlags) -> Optio
 }
 
 /// The key commands for [`LETTERS`] with control, then for return with
-/// control and with control-shift, or none off a Mac.
+/// control, control-shift, shift, option and option-shift, or none off a Mac.
 pub(super) fn key_commands(
     mac: bool,
     mtm: MainThreadMarker,
@@ -94,13 +102,13 @@ pub(super) fn key_commands(
         return None;
     }
     let control = UIKeyModifierFlags::Control;
+    let shift = UIKeyModifierFlags::Shift;
+    let option = UIKeyModifierFlags::Alternate;
+    let returns = [control, control | shift, shift, option, option | shift];
     let commands: Vec<_> = LETTERS
         .iter()
         .map(|letter| (letter.to_string(), control))
-        .chain([
-            (RETURN.to_owned(), control),
-            (RETURN.to_owned(), control | UIKeyModifierFlags::Shift),
-        ])
+        .chain(returns.map(|flags| (RETURN.to_owned(), flags)))
         .map(|(input, flags)| {
             // SAFETY: the action takes the sender and returns nothing, as
             // the text input view's `herdrControlKey:` does.
@@ -123,8 +131,8 @@ pub(super) fn key_commands(
 }
 
 impl GPUITextInputView {
-    /// UIKit performed a control-key command: the press reached GPUI, which
-    /// declined it, or never reached this view.
+    /// UIKit performed a key command: the press reached GPUI, which declined
+    /// it, went to UIKit first while composing, or never reached this view.
     pub(super) fn control_key(&self, sender: Option<&AnyObject>) {
         let keystroke = sender
             .and_then(|sender| sender.downcast_ref::<UIKeyCommand>())
