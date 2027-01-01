@@ -19,7 +19,7 @@ use std::sync::Mutex;
 use gpui::{Bounds, ElementInputHandler, Keystroke, PlatformInputHandler, TestAppContext};
 use objc2::{DefinedClass, MainThreadMarker, rc::Retained};
 use objc2_foundation::{NSRange, NSString};
-use objc2_ui_kit::{UIKeyModifierFlags, UIKeyboardHIDUsage, UITextInput};
+use objc2_ui_kit::{UIKeyInput, UIKeyModifierFlags, UIKeyboardHIDUsage, UITextInput};
 
 use super::super::{TextInputView, view_class::GPUITextInputView};
 use crate::{menu::Shortcut, window::input_target::InputTarget};
@@ -407,6 +407,43 @@ fn a_declined_key_is_offered_once(mtm: MainThreadMarker) {
     assert_eq!(entries, ["down ctrl-enter", "text か", "up ctrl-enter"]);
 }
 
+/// UIKit got the press for a composition. By the time it acts there is nothing
+/// left of it, because an earlier Delete took it or because the key is held.
+fn a_delete_that_finds_nothing_is_a_key(mtm: MainThreadMarker) {
+    let delete = UIKeyboardHIDUsage::KeyboardDeleteOrBackspace;
+    for handles in [true, false] {
+        let entries = record(mtm, handles, |rig| {
+            rig.compose("か");
+            rig.began(delete, NONE);
+            rig.view().deleteBackward();
+            assert_eq!(log::len(), 0, "it took the composition back");
+            rig.view().deleteBackward();
+            rig.view().deleteBackward();
+            rig.ended(delete, NONE);
+        });
+        assert_eq!(
+            entries,
+            [
+                "down backspace",
+                "up backspace",
+                "down backspace",
+                "up backspace",
+                "up backspace"
+            ]
+        );
+    }
+    // Text before the caret is the handler's, and a key GPUI declined for it
+    // is not offered again.
+    let entries = record(mtm, false, |rig| {
+        type_text(&rig.view(), "a");
+        run_main_queue();
+        rig.began(delete, NONE);
+        rig.view().deleteBackward();
+        rig.ended(delete, NONE);
+    });
+    assert_eq!(entries, ["text a", "down backspace", "up backspace"]);
+}
+
 /// Control-H is the one chord whose command sends another key.
 fn a_declined_control_h_is_backspace_while_held(mtm: MainThreadMarker) {
     let h = UIKeyboardHIDUsage::KeyboardH;
@@ -531,6 +568,7 @@ main_thread_checks! {
     mac_drops_waiting_presses_for_a_dialog: a_dialog_drops_waiting_presses_and_fences_held_keys,
     mac_leaves_no_modifier_held: modifiers_end_released_after_a_waiting_key,
     mac_offers_a_declined_key_once: a_declined_key_is_offered_once,
+    a_delete_that_finds_nothing_is_a_key_again: a_delete_that_finds_nothing_is_a_key,
     mac_turns_a_declined_control_h_into_backspace: a_declined_control_h_is_backspace_while_held,
     mac_leaves_input_source_switching_to_uikit: input_source_switching_stays_with_uikit,
     mac_runs_waiting_keys_before_a_menu_shortcut: a_menu_shortcut_follows_a_waiting_key,
