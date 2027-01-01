@@ -179,6 +179,23 @@ nested commands. Read it in the callback, not in a deferred task. Modifier
 restoration and the unhandled-paste fallback run with the previous origin.
 Consumers that do not read it keep their existing behavior.
 
+## Work before the next input
+
+Some work must not run inside a GPUI callback, because UIKit calls back at once
+and GPUI is borrowed: telling UIKit that the text changed, or ending its
+composition. A main-queue block is the usual place. After a stall of the main
+thread, however, UIKit delivers the keys and touches that waited back to back,
+and such a block runs after all of them.
+
+`herdr_uikit::run_before_next_input(task)` runs `task` from a main-queue block
+or at the start of the next event UIKit sends the app, whichever comes first,
+in the order the tasks were added. GPUI is not borrowed then. It does not run
+before text that UIKit has accepted and not delivered yet.
+
+A Delete that UIKit gets for a composition, and that finds nothing to delete by
+the time UIKit acts on it, goes to GPUI as `backspace`: an earlier Delete has
+emptied the composition, or the key is held beyond its start.
+
 ## Layout direction
 
 GPUI lays out every pixel itself, so UIKit cannot tell which way the app's

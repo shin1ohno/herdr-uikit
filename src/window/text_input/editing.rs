@@ -79,9 +79,14 @@ impl GPUITextInputView {
     /// it to the program, and only an unhandled one deletes in the handler.
     pub(super) fn delete_backward(&self) {
         self.trace_composition_callback("delete_backward");
-        // A hardware backspace GPUI already declined.
+        // A hardware backspace GPUI already declined. It did so for the text
+        // it had then: a composition that an earlier press has emptied by now,
+        // or a key that is held beyond its start. With nothing left to delete
+        // the press is a key again, or it would be lost without a word.
         if self.ivars().keys.borrow().is_forwarded("backspace") {
-            self.delete_in_handler();
+            if !self.delete_in_handler() {
+                self.tap_key(keymap::backspace());
+            }
             return;
         }
         let snapshot = self.read_snapshot();
@@ -96,19 +101,21 @@ impl GPUITextInputView {
 
     /// Deletes the selection, or the character before the caret. Inside
     /// marked text the composition continues with that character removed.
-    fn delete_in_handler(&self) {
-        self.with_handler(|handler| {
+    /// Returns `false` if the handler has text input and nothing is marked,
+    /// selected or before the caret.
+    fn delete_in_handler(&self) -> bool {
+        let found = self.with_handler(|handler| {
             let marked = handler.marked_text_range();
             let Some(selection) = handler.selected_text_range(false) else {
-                return;
+                return true;
             };
             if !selection.range.is_empty() {
                 handler.replace_text_in_range(Some(selection.range), "");
-                return;
+                return true;
             }
             let caret = selection.range.end;
             let Some(deleted) = previous_char(handler, caret) else {
-                return;
+                return marked.is_some_and(|marked| !marked.is_empty());
             };
             match marked {
                 Some(marked) if marked.start <= deleted.start && deleted.end <= marked.end => {
@@ -116,8 +123,10 @@ impl GPUITextInputView {
                 }
                 _ => handler.replace_text_in_range(Some(deleted), ""),
             }
+            true
         });
         self.refresh_snapshot();
+        found.unwrap_or(true)
     }
 
     /// `setMarkedText:selectedRange:`: the IME's composition replaces the

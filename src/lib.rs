@@ -27,6 +27,7 @@
 
 mod application;
 mod background_task;
+mod before_input;
 mod content_scale;
 mod dispatcher;
 mod display;
@@ -57,6 +58,7 @@ mod window_controls;
 mod window_geometry;
 
 pub use background_task::BackgroundTask;
+pub use before_input::run_before_next_input;
 pub use content_scale::{set_window_content_scale, window_content_scale};
 pub use error::{Error, Result};
 pub use keyboard_bar::{

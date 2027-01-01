@@ -1,8 +1,9 @@
 //! The application class `UIApplicationMain` creates, a `UIApplication`
 //! subclass that records which event UIKit is delivering, so a menu command
 //! can tell a key press from a pick with the pointer or by touch
-//! (`crate::menu`, "Keyboard precedence"). It changes nothing else: every
-//! event goes on to UIKit's own `sendEvent:`.
+//! (`crate::menu`, "Keyboard precedence"), and runs what an app wants done
+//! before the next input (`crate::before_input`). It changes nothing else:
+//! every event goes on to UIKit's own `sendEvent:`.
 //!
 //! This assumes UIKit performs a key command synchronously while it delivers
 //! the key event, inside `sendEvent:`; that has to be verified on a device.
@@ -47,6 +48,11 @@ define_class!(
     impl Application {
         #[unsafe(method(sendEvent:))]
         fn send_event(&self, event: &UIEvent) {
+            // Inside another event GPUI can be borrowed. The tasks keep their
+            // main-queue block then.
+            if event_source() == EventSource::Unknown {
+                crate::before_input::run();
+            }
             crate::native_operation::event(event.r#type() == UIEventType::Presses, || {
             let source = source(event);
             // Restored afterwards, so an event UIKit delivers from inside
